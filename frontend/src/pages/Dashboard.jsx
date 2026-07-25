@@ -8,21 +8,14 @@ import {
   Users,
 } from "lucide-react";
 import { useNavigate } from "react-router-dom";
-import mockPatients from "../data/mockPatients";
 import { useAuth } from "../context/AuthContext";
+import mockPatients from "../data/mockPatients";
 
 const priorityStyles = {
-  Critical:
-    "border-red-100 bg-red-50 text-red-700",
-
-  Urgent:
-    "border-orange-100 bg-orange-50 text-orange-700",
-
-  Moderate:
-    "border-yellow-100 bg-yellow-50 text-yellow-700",
-
-  Low:
-    "border-green-100 bg-green-50 text-green-700",
+  Critical: "border-red-100 bg-red-50 text-red-700",
+  Urgent: "border-orange-100 bg-orange-50 text-orange-700",
+  Moderate: "border-yellow-100 bg-yellow-50 text-yellow-700",
+  Low: "border-green-100 bg-green-50 text-green-700",
 };
 
 const dotStyles = {
@@ -35,26 +28,7 @@ const dotStyles = {
 function Dashboard() {
   const navigate = useNavigate();
 
-  const {
-    user,
-    logout,
-  } = useAuth();
-
-  const totalPatients = mockPatients.length;
-
-  const criticalPatients = mockPatients.filter(
-    (patient) => patient.priority === "Critical"
-  ).length;
-
-  const waitingPatients = mockPatients.filter(
-    (patient) =>
-      patient.status === "Waiting" ||
-      patient.status === "Pending"
-  ).length;
-
-  const aiAssistedPatients = mockPatients.filter(
-    (patient) => patient.aiAssisted
-  ).length;
+  const { user, logout } = useAuth();
 
   const handleLogout = () => {
     logout();
@@ -64,27 +38,12 @@ function Dashboard() {
     });
   };
 
-  const handleReview = (patient) => {
-    // For now, start a new assessment with
-    // the selected mock patient.
-    navigate("/assessment", {
-      state: {
-        patient: {
-          patientName: patient.name,
-          age: patient.age,
-          language: patient.language,
-          notes: patient.reason,
-        },
-      },
-    });
-  };
-
   return (
     <div className="min-h-screen bg-slate-50">
       {/* Header */}
       <header className="border-b border-slate-200 bg-white">
-        <div className="mx-auto flex max-w-7xl items-center justify-between gap-6 px-6 py-4">
-          {/* Brand */}
+        <div className="mx-auto flex max-w-7xl flex-col gap-4 px-6 py-4 lg:flex-row lg:items-center lg:justify-between">
+          {/* Dashboard Title */}
           <div>
             <h1 className="text-2xl font-bold text-slate-900">
               Clinic Dashboard
@@ -95,34 +54,36 @@ function Dashboard() {
             </p>
           </div>
 
-          {/* User Actions */}
-          <div className="flex items-center gap-3">
-            <div className="hidden text-right sm:block">
+          {/* User + Actions */}
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+            {/* Logged-in User */}
+            <div className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-2.5">
               <p className="text-sm font-semibold text-slate-900">
                 {user?.name || "Healthcare Worker"}
               </p>
 
               <p className="text-xs text-slate-500">
                 {user?.role || "Healthcare Worker"}
+                {user?.clinic ? ` • ${user.clinic}` : ""}
               </p>
             </div>
 
-            <button
-              onClick={handleLogout}
-              className="flex items-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 transition hover:bg-slate-50"
-            >
-              <LogOut className="h-4 w-4" />
-              <span className="hidden sm:inline">
-                Logout
-              </span>
-            </button>
-
+            {/* New Assessment */}
             <button
               onClick={() => navigate("/assessment")}
-              className="flex items-center gap-2 rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-blue-700"
+              className="flex items-center justify-center gap-2 rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-blue-700"
             >
               <Plus className="h-4 w-4" />
               New Assessment
+            </button>
+
+            {/* Logout */}
+            <button
+              onClick={handleLogout}
+              className="flex items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 transition hover:bg-slate-50"
+            >
+              <LogOut className="h-4 w-4" />
+              Logout
             </button>
           </div>
         </div>
@@ -130,21 +91,20 @@ function Dashboard() {
 
       {/* Main */}
       <main className="mx-auto max-w-7xl px-6 py-8">
-        {/* Welcome */}
+        {/* Welcome Message */}
         <div className="mb-8">
           <h2 className="text-2xl font-bold text-slate-900">
             Welcome back, {user?.name || "Healthcare Worker"}
           </h2>
 
           <p className="mt-1 text-sm text-slate-500">
-            Review the current patient queue and prioritize
-            clinical assessments.
+            Review today's patient queue and prioritize clinical assessments.
           </p>
         </div>
 
         {/* Stats */}
         <div className="grid gap-6 md:grid-cols-2 xl:grid-cols-4">
-          {/* Total */}
+          {/* Total Patients */}
           <div className="rounded-3xl border border-slate-200 bg-white p-6 shadow-sm">
             <div className="flex items-center justify-between">
               <p className="text-sm font-medium text-slate-500">
@@ -155,7 +115,7 @@ function Dashboard() {
             </div>
 
             <h2 className="mt-4 text-3xl font-bold text-slate-900">
-              {totalPatients}
+              24
             </h2>
 
             <p className="mt-2 text-sm text-slate-500">
@@ -174,7 +134,7 @@ function Dashboard() {
             </div>
 
             <h2 className="mt-4 text-3xl font-bold text-slate-900">
-              {criticalPatients}
+              2
             </h2>
 
             <p className="mt-2 text-sm text-slate-500">
@@ -193,7 +153,7 @@ function Dashboard() {
             </div>
 
             <h2 className="mt-4 text-3xl font-bold text-slate-900">
-              {waitingPatients}
+              14
             </h2>
 
             <p className="mt-2 text-sm text-slate-500">
@@ -201,7 +161,7 @@ function Dashboard() {
             </p>
           </div>
 
-          {/* AI */}
+          {/* AI Assisted */}
           <div className="rounded-3xl border border-slate-200 bg-white p-6 shadow-sm">
             <div className="flex items-center justify-between">
               <p className="text-sm font-medium text-slate-500">
@@ -212,7 +172,7 @@ function Dashboard() {
             </div>
 
             <h2 className="mt-4 text-3xl font-bold text-slate-900">
-              {aiAssistedPatients}
+              18
             </h2>
 
             <p className="mt-2 text-sm text-slate-500">
@@ -223,97 +183,96 @@ function Dashboard() {
 
         {/* Priority Queue */}
         <div className="mt-8 rounded-3xl border border-slate-200 bg-white p-6 shadow-sm">
-          <div className="mb-6 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div className="mb-6 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
             <div>
               <h2 className="text-2xl font-bold text-slate-900">
                 Priority Queue
               </h2>
 
               <p className="mt-1 text-sm text-slate-500">
-                Patients are sorted by urgency for healthcare
-                worker review
+                Patients are sorted by urgency for healthcare worker review
               </p>
             </div>
 
-            <div className="rounded-xl bg-slate-50 px-4 py-2 text-sm font-medium text-slate-600">
-              {totalPatients} patients
+            <div className="rounded-xl bg-blue-50 px-4 py-2 text-sm font-semibold text-blue-700">
+              {mockPatients.length} Patients
             </div>
           </div>
 
           {/* Patient List */}
           <div className="space-y-4">
-            {mockPatients.length > 0 ? (
-              mockPatients.map((patient) => (
-                <div
-                  key={patient.id}
-                  className="flex flex-col gap-4 rounded-2xl border border-slate-200 p-5 transition hover:border-blue-200 hover:shadow-sm lg:flex-row lg:items-center lg:justify-between"
-                >
-                  <div className="flex items-start gap-4">
-                    {/* Priority Dot */}
-                    <div
-                      className={`mt-1 h-3 w-3 shrink-0 rounded-full ${
-                        dotStyles[patient.priority] ||
-                        "bg-slate-400"
-                      }`}
-                    />
+            {mockPatients.map((patient) => (
+              <div
+                key={patient.id}
+                className="flex flex-col gap-4 rounded-2xl border border-slate-200 p-5 lg:flex-row lg:items-center lg:justify-between"
+              >
+                {/* Patient Information */}
+                <div className="flex items-start gap-4">
+                  <div
+                    className={`mt-1 h-3 w-3 shrink-0 rounded-full ${
+                      dotStyles[patient.priority]
+                    }`}
+                  />
 
-                    <div>
-                      {/* Name + Priority */}
-                      <div className="flex flex-wrap items-center gap-3">
-                        <h3 className="text-lg font-semibold text-slate-900">
-                          {patient.name}
-                        </h3>
+                  <div>
+                    <div className="flex flex-wrap items-center gap-3">
+                      <h3 className="text-lg font-semibold text-slate-900">
+                        {patient.name}
+                      </h3>
 
-                        <span
-                          className={`rounded-full border px-3 py-1 text-xs font-semibold ${
-                            priorityStyles[
-                              patient.priority
-                            ] ||
-                            "border-slate-200 bg-slate-50 text-slate-600"
-                          }`}
-                        >
-                          {patient.priority}
-                        </span>
-                      </div>
-
-                      {/* Details */}
-                      <p className="mt-1 text-sm text-slate-600">
-                        Age {patient.age} •{" "}
-                        {patient.language} •{" "}
-                        {patient.reason}
-                      </p>
-
-                      {/* Wait */}
-                      <p className="mt-2 text-xs text-slate-500">
-                        Estimated wait:{" "}
-                        {patient.waitTime || "Not available"}
-                      </p>
+                      <span
+                        className={`rounded-full border px-3 py-1 text-xs font-semibold ${
+                          priorityStyles[patient.priority]
+                        }`}
+                      >
+                        {patient.priority}
+                      </span>
                     </div>
+
+                    <p className="mt-1 text-sm text-slate-600">
+                      Age {patient.age} • {patient.language} •{" "}
+                      {patient.reason}
+                    </p>
+
+                    <p className="mt-2 text-xs text-slate-500">
+                      Estimated wait: {patient.waitTime}
+                    </p>
                   </div>
-
-                  {/* Review */}
-                  <button
-                    onClick={() =>
-                      handleReview(patient)
-                    }
-                    className="inline-flex items-center justify-center gap-2 rounded-xl bg-slate-900 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-slate-800"
-                  >
-                    Review
-                    <ArrowRight className="h-4 w-4" />
-                  </button>
                 </div>
-              ))
-            ) : (
-              <div className="rounded-2xl border border-dashed border-slate-300 p-10 text-center">
-                <p className="font-semibold text-slate-700">
-                  No patients in the queue
-                </p>
 
-                <p className="mt-1 text-sm text-slate-500">
-                  Start a new assessment to add a patient.
-                </p>
+                {/* Review Button */}
+                <button
+                  onClick={() => {
+                    // Placeholder for future patient review page
+                    console.log("Review patient:", patient);
+                  }}
+                  className="inline-flex items-center justify-center gap-2 rounded-xl bg-slate-900 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-slate-800"
+                >
+                  Review
+                  <ArrowRight className="h-4 w-4" />
+                </button>
               </div>
-            )}
+            ))}
+          </div>
+        </div>
+
+        {/* AI Safety Notice */}
+        <div className="mt-6 rounded-3xl border border-blue-100 bg-blue-50 p-6">
+          <div className="flex gap-4">
+            <HeartPulse className="h-6 w-6 shrink-0 text-blue-600" />
+
+            <div>
+              <h3 className="font-bold text-blue-900">
+                AI-Assisted Clinical Support
+              </h3>
+
+              <p className="mt-2 text-sm leading-6 text-blue-900/80">
+                RuralCare AI helps healthcare workers organize patient
+                information and prioritize cases. AI-generated insights are
+                intended to support clinical workflows and do not replace
+                professional medical judgment.
+              </p>
+            </div>
           </div>
         </div>
       </main>
