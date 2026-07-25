@@ -1,0 +1,336 @@
+import {
+  AlertCircle,
+  ArrowLeft,
+  ArrowRight,
+  CheckCircle2,
+  ClipboardCheck,
+  HeartPulse,
+  Thermometer,
+} from "lucide-react";
+import { useLocation, useNavigate } from "react-router-dom";
+
+function NurseVerification() {
+  const navigate = useNavigate();
+  const location = useLocation();
+
+  const patient = location.state?.patient || {};
+  const symptoms = location.state?.symptoms || [];
+  const vitals = location.state?.vitals || {};
+
+  const handleContinue = () => {
+    navigate("/triage-result", {
+      state: {
+        patient,
+        symptoms,
+        vitals,
+      },
+    });
+  };
+
+  return (
+    <div className="min-h-screen bg-slate-50">
+      {/* Header */}
+      <header className="border-b border-slate-200 bg-white">
+        <div className="mx-auto flex max-w-6xl items-center justify-between px-6 py-5">
+          <div>
+            <p className="text-sm font-semibold text-blue-600">
+              Patient Assessment
+            </p>
+
+            <h1 className="mt-1 text-xl font-bold text-slate-900">
+              Review Patient Information
+            </h1>
+          </div>
+
+          <div className="rounded-full bg-purple-50 px-4 py-2 text-sm font-semibold text-purple-700">
+            Step 4 of 5
+          </div>
+        </div>
+      </header>
+
+      {/* Progress */}
+      <div className="border-b border-slate-200 bg-white">
+        <div className="mx-auto max-w-6xl px-6 py-4">
+          <div className="flex items-center gap-2 text-sm">
+            {/* Patient */}
+            <div className="flex items-center gap-2 text-green-600">
+              <div className="flex h-7 w-7 items-center justify-center rounded-full bg-green-100 font-bold">
+                ✓
+              </div>
+              Patient
+            </div>
+
+            <div className="h-px w-8 bg-green-300" />
+
+            {/* Vitals */}
+            <div className="flex items-center gap-2 text-green-600">
+              <div className="flex h-7 w-7 items-center justify-center rounded-full bg-green-100 font-bold">
+                ✓
+              </div>
+              Vitals
+            </div>
+
+            <div className="h-px w-8 bg-green-300" />
+
+            {/* Symptoms */}
+            <div className="flex items-center gap-2 text-green-600">
+              <div className="flex h-7 w-7 items-center justify-center rounded-full bg-green-100 font-bold">
+                ✓
+              </div>
+              Symptoms
+            </div>
+
+            <div className="h-px w-8 bg-blue-300" />
+
+            {/* Review */}
+            <div className="flex items-center gap-2 font-semibold text-blue-600">
+              <div className="flex h-7 w-7 items-center justify-center rounded-full bg-blue-100">
+                4
+              </div>
+              Review
+            </div>
+
+            <div className="hidden h-px w-8 bg-slate-300 sm:block" />
+
+            {/* Triage */}
+            <div className="hidden items-center gap-2 text-slate-400 sm:flex">
+              <div className="flex h-7 w-7 items-center justify-center rounded-full bg-slate-100">
+                5
+              </div>
+              Triage
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Main */}
+      <main className="mx-auto max-w-6xl px-6 py-10">
+        <div className="mb-8">
+          <h2 className="text-2xl font-bold text-slate-900">
+            Review Before Clinical Assessment
+          </h2>
+
+          <p className="mt-2 max-w-3xl text-slate-600">
+            Review the patient's details, recorded vital signs, and reported
+            symptoms before proceeding to the clinical dashboard.
+          </p>
+        </div>
+
+        {/* Patient */}
+        <div className="rounded-3xl border border-slate-200 bg-white p-6 shadow-sm">
+          <div className="flex items-center gap-3">
+            <ClipboardCheck className="h-6 w-6 text-blue-600" />
+
+            <h2 className="text-xl font-bold text-slate-900">
+              Patient Information
+            </h2>
+          </div>
+
+          <div className="mt-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            <div className="rounded-2xl bg-slate-50 p-4">
+              <p className="text-xs uppercase tracking-wide text-slate-500">
+                Name
+              </p>
+
+              <p className="mt-1 font-semibold text-slate-900">
+                {patient.patientName || "Patient A"}
+              </p>
+            </div>
+
+            <div className="rounded-2xl bg-slate-50 p-4">
+              <p className="text-xs uppercase tracking-wide text-slate-500">
+                Age
+              </p>
+
+              <p className="mt-1 font-semibold text-slate-900">
+                {patient.age || "54"} years
+              </p>
+            </div>
+
+            <div className="rounded-2xl bg-slate-50 p-4">
+              <p className="text-xs uppercase tracking-wide text-slate-500">
+                Gender
+              </p>
+
+              <p className="mt-1 font-semibold text-slate-900">
+                {patient.gender || "Not specified"}
+              </p>
+            </div>
+
+            <div className="rounded-2xl bg-slate-50 p-4">
+              <p className="text-xs uppercase tracking-wide text-slate-500">
+                Language
+              </p>
+
+              <p className="mt-1 font-semibold text-slate-900">
+                {patient.language || "Gujarati"}
+              </p>
+            </div>
+          </div>
+        </div>
+
+        {/* Vitals */}
+        <div className="mt-6 rounded-3xl border border-slate-200 bg-white p-6 shadow-sm">
+          <div className="flex items-center gap-3">
+            <HeartPulse className="h-6 w-6 text-red-600" />
+
+            <h2 className="text-xl font-bold text-slate-900">
+              Recorded Vitals
+            </h2>
+          </div>
+
+          <div className="mt-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
+            <div className="rounded-2xl bg-slate-50 p-4">
+              <p className="text-xs text-slate-500">
+                Temperature
+              </p>
+
+              <p className="mt-1 font-bold text-slate-900">
+                {vitals.temperature || "Not recorded"} °C
+              </p>
+            </div>
+
+            <div className="rounded-2xl bg-slate-50 p-4">
+              <p className="text-xs text-slate-500">
+                Heart Rate
+              </p>
+
+              <p className="mt-1 font-bold text-slate-900">
+                {vitals.heartRate || "Not recorded"} bpm
+              </p>
+            </div>
+
+            <div className="rounded-2xl bg-slate-50 p-4">
+              <p className="text-xs text-slate-500">
+                Blood Pressure
+              </p>
+
+              <p className="mt-1 font-bold text-slate-900">
+                {vitals.systolic || "--"} /{" "}
+                {vitals.diastolic || "--"} mmHg
+              </p>
+            </div>
+
+            <div className="rounded-2xl bg-slate-50 p-4">
+              <p className="text-xs text-slate-500">
+                SpO₂
+              </p>
+
+              <p className="mt-1 font-bold text-slate-900">
+                {vitals.oxygen || "Not recorded"} %
+              </p>
+            </div>
+
+            <div className="rounded-2xl bg-slate-50 p-4">
+              <p className="text-xs text-slate-500">
+                Respiratory Rate
+              </p>
+
+              <p className="mt-1 font-bold text-slate-900">
+                {vitals.respiratoryRate || "Not recorded"} /min
+              </p>
+            </div>
+          </div>
+        </div>
+
+        {/* Symptoms */}
+        <div className="mt-6 rounded-3xl border border-slate-200 bg-white p-6 shadow-sm">
+          <div className="flex items-center gap-3">
+            <AlertCircle className="h-6 w-6 text-orange-500" />
+
+            <h2 className="text-xl font-bold text-slate-900">
+              Symptom Chart
+            </h2>
+          </div>
+
+          <div className="mt-6 grid gap-4 md:grid-cols-3">
+            {symptoms.length > 0 ? (
+              symptoms.map((symptom) => (
+                <div
+                  key={symptom.name}
+                  className="rounded-2xl border border-slate-200 bg-slate-50 p-5"
+                >
+                  <div className="flex items-center justify-between">
+                    <p className="font-semibold text-slate-900">
+                      {symptom.name}
+                    </p>
+
+                    <CheckCircle2 className="h-5 w-5 text-green-600" />
+                  </div>
+
+                  <p className="mt-2 text-sm text-slate-500">
+                    AI confidence: {symptom.confidence}
+                  </p>
+                </div>
+              ))
+            ) : (
+              <div className="rounded-2xl border border-slate-200 bg-slate-50 p-5 md:col-span-3">
+                <p className="text-slate-600">
+                  No symptoms recorded.
+                </p>
+              </div>
+            )}
+          </div>
+
+          {patient.notes && (
+            <div className="mt-5 rounded-2xl bg-blue-50 p-5">
+              <p className="text-xs font-semibold uppercase tracking-wide text-blue-600">
+                Initial Complaint
+              </p>
+
+              <p className="mt-2 text-sm leading-6 text-blue-900">
+                {patient.notes}
+              </p>
+            </div>
+          )}
+        </div>
+
+        {/* Notice */}
+        <div className="mt-6 flex gap-4 rounded-3xl border border-blue-100 bg-blue-50 p-6">
+          <Thermometer className="h-6 w-6 shrink-0 text-blue-600" />
+
+          <div>
+            <h3 className="font-bold text-blue-900">
+              Ready for Clinical Review
+            </h3>
+
+            <p className="mt-2 text-sm leading-6 text-blue-900/80">
+              The information above combines the patient's details, recorded
+              vital signs, and reported symptoms. Proceed to the clinical
+              dashboard for triage prioritization.
+            </p>
+          </div>
+        </div>
+
+        {/* Navigation */}
+        <div className="mt-8 flex flex-col-reverse gap-3 sm:flex-row sm:justify-between">
+          <button
+            onClick={() =>
+              navigate("/symptom-chat", {
+                state: {
+                  patient,
+                  vitals,
+                  symptoms,
+                },
+              })
+            }
+            className="flex items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white px-6 py-3.5 font-semibold text-slate-700 transition hover:bg-slate-50"
+          >
+            <ArrowLeft className="h-5 w-5" />
+            Back to Symptoms
+          </button>
+
+          <button
+            onClick={handleContinue}
+            className="flex items-center justify-center gap-2 rounded-xl bg-blue-600 px-6 py-3.5 font-semibold text-white transition hover:bg-blue-700"
+          >
+            Open Clinical Dashboard
+            <ArrowRight className="h-5 w-5" />
+          </button>
+        </div>
+      </main>
+    </div>
+  );
+}
+
+export default NurseVerification;
