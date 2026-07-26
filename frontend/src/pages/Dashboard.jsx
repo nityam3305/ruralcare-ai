@@ -1,3 +1,6 @@
+import { useState } from "react";
+import SearchBar from "../components/dashboard/SearchBar";
+import ClinicStatus from "../components/dashboard/ClinicStatus";
 import {
   Activity,
   ArrowRight,
@@ -27,8 +30,12 @@ const dotStyles = {
 
 function Dashboard() {
   const navigate = useNavigate();
+  const [searchTerm, setSearchTerm] = useState("");
 
   const { user, logout } = useAuth();
+  const filteredPatients = mockPatients.filter((patient) =>
+  patient.name.toLowerCase().includes(searchTerm.toLowerCase())
+);
 
   const handleLogout = () => {
     logout();
@@ -101,6 +108,8 @@ function Dashboard() {
             Review today's patient queue and prioritize clinical assessments.
           </p>
         </div>
+        <ClinicStatus />
+      
 
         {/* Stats */}
         <div className="grid gap-6 md:grid-cols-2 xl:grid-cols-4">
@@ -194,14 +203,20 @@ function Dashboard() {
               </p>
             </div>
 
-            <div className="rounded-xl bg-blue-50 px-4 py-2 text-sm font-semibold text-blue-700">
-              {mockPatients.length} Patients
-            </div>
-          </div>
+            <div className="flex items-center gap-4">
+  <SearchBar
+    value={searchTerm}
+    onChange={setSearchTerm}
+  />
 
+  <div className="rounded-xl bg-blue-50 px-4 py-2 text-sm font-semibold text-blue-700">
+    {filteredPatients.length} Patients
+  </div>
+</div>
+</div>
           {/* Patient List */}
           <div className="space-y-4">
-            {mockPatients.map((patient) => (
+            {filteredPatients.map((patient) => (
               <div
                 key={patient.id}
                 className="flex flex-col gap-4 rounded-2xl border border-slate-200 p-5 lg:flex-row lg:items-center lg:justify-between"
