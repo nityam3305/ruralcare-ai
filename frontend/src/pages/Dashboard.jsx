@@ -1,41 +1,53 @@
 import { useState } from "react";
 import SearchBar from "../components/dashboard/SearchBar";
 import ClinicStatus from "../components/dashboard/ClinicStatus";
+import PriorityFilter from "../components/dashboard/PriorityFilter";
+import PatientCard from "../components/dashboard/PatientCard";
+import StatsCard from "../components/dashboard/StatsCard";
+
 import {
   Activity,
-  ArrowRight,
   ClipboardList,
   HeartPulse,
   LogOut,
   Plus,
   Users,
 } from "lucide-react";
+
 import { useNavigate } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
 import mockPatients from "../data/mockPatients";
 
-const priorityStyles = {
-  Critical: "border-red-100 bg-red-50 text-red-700",
-  Urgent: "border-orange-100 bg-orange-50 text-orange-700",
-  Moderate: "border-yellow-100 bg-yellow-50 text-yellow-700",
-  Low: "border-green-100 bg-green-50 text-green-700",
-};
-
-const dotStyles = {
-  Critical: "bg-red-500",
-  Urgent: "bg-orange-500",
-  Moderate: "bg-yellow-500",
-  Low: "bg-green-500",
-};
-
 function Dashboard() {
   const navigate = useNavigate();
+
   const [searchTerm, setSearchTerm] = useState("");
+  const [selectedPriority, setSelectedPriority] = useState("All");
 
   const { user, logout } = useAuth();
-  const filteredPatients = mockPatients.filter((patient) =>
-  patient.name.toLowerCase().includes(searchTerm.toLowerCase())
-);
+
+  const filteredPatients = mockPatients.filter((patient) => {
+    const matchesSearch = patient.name
+      .toLowerCase()
+      .includes(searchTerm.toLowerCase());
+
+    const matchesPriority =
+      selectedPriority === "All" ||
+      patient.priority === selectedPriority;
+
+    return matchesSearch && matchesPriority;
+  });
+  const totalPatients = mockPatients.length;
+
+const criticalPatients = mockPatients.filter(
+  (patient) => patient.priority === "Critical"
+).length;
+
+const waitingPatients = mockPatients.filter(
+  (patient) => patient.waitTime
+).length;
+
+const aiAssistedPatients = mockPatients.length;
 
   const handleLogout = () => {
     logout();
@@ -50,7 +62,6 @@ function Dashboard() {
       {/* Header */}
       <header className="border-b border-slate-200 bg-white">
         <div className="mx-auto flex max-w-7xl flex-col gap-4 px-6 py-4 lg:flex-row lg:items-center lg:justify-between">
-          {/* Dashboard Title */}
           <div>
             <h1 className="text-2xl font-bold text-slate-900">
               Clinic Dashboard
@@ -61,9 +72,8 @@ function Dashboard() {
             </p>
           </div>
 
-          {/* User + Actions */}
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
-            {/* Logged-in User */}
+            {/* User */}
             <div className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-2.5">
               <p className="text-sm font-semibold text-slate-900">
                 {user?.name || "Healthcare Worker"}
@@ -98,7 +108,7 @@ function Dashboard() {
 
       {/* Main */}
       <main className="mx-auto max-w-7xl px-6 py-8">
-        {/* Welcome Message */}
+        {/* Welcome */}
         <div className="mb-8">
           <h2 className="text-2xl font-bold text-slate-900">
             Welcome back, {user?.name || "Healthcare Worker"}
@@ -108,87 +118,52 @@ function Dashboard() {
             Review today's patient queue and prioritize clinical assessments.
           </p>
         </div>
+
         <ClinicStatus />
-      
 
         {/* Stats */}
-        <div className="grid gap-6 md:grid-cols-2 xl:grid-cols-4">
-          {/* Total Patients */}
-          <div className="rounded-3xl border border-slate-200 bg-white p-6 shadow-sm">
-            <div className="flex items-center justify-between">
-              <p className="text-sm font-medium text-slate-500">
-                Total Patients
-              </p>
+        
+<div className="grid gap-6 md:grid-cols-2 xl:grid-cols-4">
+  <StatsCard
+    title="Today's Patients"
+    value={totalPatients}
+    subtitle="+3 from yesterday"
+    icon={Users}
+    iconColor="text-blue-600"
+    iconBg="bg-blue-100"
+  />
 
-              <Users className="h-5 w-5 text-slate-400" />
-            </div>
+  <StatsCard
+    title="Critical Cases"
+    value={criticalPatients}
+    subtitle="Immediate review"
+    icon={Activity}
+    iconColor="text-red-600"
+    iconBg="bg-red-100"
+  />
 
-            <h2 className="mt-4 text-3xl font-bold text-slate-900">
-              24
-            </h2>
+  <StatsCard
+    title="Waiting Queue"
+    value={waitingPatients}
+    subtitle="Average wait: 18 min"
+    icon={ClipboardList}
+    iconColor="text-amber-600"
+    iconBg="bg-amber-100"
+  />
 
-            <p className="mt-2 text-sm text-slate-500">
-              Today's clinic queue
-            </p>
-          </div>
+  <StatsCard
+    title="AI Assessments"
+    value={aiAssistedPatients}
+    subtitle="Reviewed today"
+    icon={HeartPulse}
+    iconColor="text-violet-600"
+    iconBg="bg-violet-100"
+  />
+</div>
+          
 
-          {/* Critical */}
-          <div className="rounded-3xl border border-slate-200 bg-white p-6 shadow-sm">
-            <div className="flex items-center justify-between">
-              <p className="text-sm font-medium text-slate-500">
-                Critical
-              </p>
-
-              <Activity className="h-5 w-5 text-red-500" />
-            </div>
-
-            <h2 className="mt-4 text-3xl font-bold text-slate-900">
-              2
-            </h2>
-
-            <p className="mt-2 text-sm text-slate-500">
-              Needs immediate review
-            </p>
-          </div>
-
-          {/* Waiting */}
-          <div className="rounded-3xl border border-slate-200 bg-white p-6 shadow-sm">
-            <div className="flex items-center justify-between">
-              <p className="text-sm font-medium text-slate-500">
-                Waiting
-              </p>
-
-              <ClipboardList className="h-5 w-5 text-slate-400" />
-            </div>
-
-            <h2 className="mt-4 text-3xl font-bold text-slate-900">
-              14
-            </h2>
-
-            <p className="mt-2 text-sm text-slate-500">
-              Pending assessment
-            </p>
-          </div>
-
-          {/* AI Assisted */}
-          <div className="rounded-3xl border border-slate-200 bg-white p-6 shadow-sm">
-            <div className="flex items-center justify-between">
-              <p className="text-sm font-medium text-slate-500">
-                AI Assisted
-              </p>
-
-              <HeartPulse className="h-5 w-5 text-blue-600" />
-            </div>
-
-            <h2 className="mt-4 text-3xl font-bold text-slate-900">
-              18
-            </h2>
-
-            <p className="mt-2 text-sm text-slate-500">
-              Reviewed this shift
-            </p>
-          </div>
-        </div>
+          
+              
 
         {/* Priority Queue */}
         <div className="mt-8 rounded-3xl border border-slate-200 bg-white p-6 shadow-sm">
@@ -204,71 +179,45 @@ function Dashboard() {
             </div>
 
             <div className="flex items-center gap-4">
-  <SearchBar
-    value={searchTerm}
-    onChange={setSearchTerm}
-  />
+              <SearchBar
+                value={searchTerm}
+                onChange={setSearchTerm}
+              />
 
-  <div className="rounded-xl bg-blue-50 px-4 py-2 text-sm font-semibold text-blue-700">
-    {filteredPatients.length} Patients
-  </div>
-</div>
-</div>
-          {/* Patient List */}
-          <div className="space-y-4">
-            {filteredPatients.map((patient) => (
-              <div
-                key={patient.id}
-                className="flex flex-col gap-4 rounded-2xl border border-slate-200 p-5 lg:flex-row lg:items-center lg:justify-between"
-              >
-                {/* Patient Information */}
-                <div className="flex items-start gap-4">
-                  <div
-                    className={`mt-1 h-3 w-3 shrink-0 rounded-full ${
-                      dotStyles[patient.priority]
-                    }`}
-                  />
-
-                  <div>
-                    <div className="flex flex-wrap items-center gap-3">
-                      <h3 className="text-lg font-semibold text-slate-900">
-                        {patient.name}
-                      </h3>
-
-                      <span
-                        className={`rounded-full border px-3 py-1 text-xs font-semibold ${
-                          priorityStyles[patient.priority]
-                        }`}
-                      >
-                        {patient.priority}
-                      </span>
-                    </div>
-
-                    <p className="mt-1 text-sm text-slate-600">
-                      Age {patient.age} • {patient.language} •{" "}
-                      {patient.reason}
-                    </p>
-
-                    <p className="mt-2 text-xs text-slate-500">
-                      Estimated wait: {patient.waitTime}
-                    </p>
-                  </div>
-                </div>
-
-                {/* Review Button */}
-                <button
-                  onClick={() => {
-                    // Placeholder for future patient review page
-                    console.log("Review patient:", patient);
-                  }}
-                  className="inline-flex items-center justify-center gap-2 rounded-xl bg-slate-900 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-slate-800"
-                >
-                  Review
-                  <ArrowRight className="h-4 w-4" />
-                </button>
+              <div className="rounded-xl bg-blue-50 px-4 py-2 text-sm font-semibold text-blue-700">
+                {filteredPatients.length} Patients
               </div>
-            ))}
+            </div>
           </div>
+
+          {/* Filters */}
+          <PriorityFilter
+            selected={selectedPriority}
+            onSelect={setSelectedPriority}
+          />
+
+          
+          {/* Patient List */}
+<div className="mt-6 space-y-4">
+  {filteredPatients.length > 0 ? (
+    filteredPatients.map((patient) => (
+      <PatientCard
+        key={patient.id}
+        patient={patient}
+      />
+    ))
+  ) : (
+    <div className="rounded-2xl border border-dashed border-slate-300 bg-slate-50 py-12 text-center">
+      <h3 className="text-lg font-semibold text-slate-700">
+        No patients found
+      </h3>
+
+      <p className="mt-2 text-sm text-slate-500">
+        Try changing your search or priority filter.
+      </p>
+    </div>
+  )}
+</div>
         </div>
 
         {/* AI Safety Notice */}
