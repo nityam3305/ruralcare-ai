@@ -1,0 +1,155 @@
+export const APP_CONFIG = {
+  name: "Rural Care AI",
+  version: "1.0.0",
+};
+
+export const SERVER_CONFIG = {
+  port: Number(process.env.PORT) || 5000,
+
+  frontendUrl:
+    process.env.FRONTEND_URL ||
+    "http://localhost:5173",
+};
+
+export const OLLAMA_CONFIG = {
+  url:
+    process.env.OLLAMA_URL ||
+    "http://127.0.0.1:11434",
+
+  model:
+    process.env.OLLAMA_MODEL ||
+    "llama3.2",
+
+  requestTimeoutMs: 120000,
+
+  generationOptions: {
+    temperature: 0.1,
+    topP: 0.9,
+  },
+};
+
+export const PRIORITIES = {
+  LOW: "Low",
+  MODERATE: "Moderate",
+  URGENT: "Urgent",
+  CRITICAL: "Critical",
+};
+
+export const PRIORITY_RANK = {
+  [PRIORITIES.LOW]: 1,
+  [PRIORITIES.MODERATE]: 2,
+  [PRIORITIES.URGENT]: 3,
+  [PRIORITIES.CRITICAL]: 4,
+};
+
+/*
+  These are prototype input-validation limits.
+
+  They prevent obviously invalid entries such as:
+  - Temperature: 50°C
+  - SpO₂: 120%
+  - Negative heart rate
+
+  They are not final clinical guidelines.
+*/
+export const VITAL_INPUT_LIMITS = {
+  temperature: {
+    min: 30,
+    max: 45,
+    label: "Temperature",
+    unit: "°C",
+  },
+
+  heartRate: {
+    min: 20,
+    max: 250,
+    label: "Heart rate",
+    unit: "bpm",
+  },
+
+  systolic: {
+    min: 50,
+    max: 250,
+    label: "Systolic blood pressure",
+    unit: "mmHg",
+  },
+
+  diastolic: {
+    min: 30,
+    max: 150,
+    label: "Diastolic blood pressure",
+    unit: "mmHg",
+  },
+
+  oxygen: {
+    min: 50,
+    max: 100,
+    label: "Oxygen saturation",
+    unit: "%",
+  },
+
+  respiratoryRate: {
+    min: 5,
+    max: 80,
+    label: "Respiratory rate",
+    unit: "/min",
+  },
+};
+
+/*
+  Prototype triage thresholds.
+
+  The rule engine will use these values consistently.
+  They should be reviewed by a qualified clinical expert
+  before any real-world medical use.
+*/
+export const TRIAGE_THRESHOLDS = {
+  oxygen: {
+    criticalBelow: 90,
+    urgentBelow: 94,
+  },
+
+  temperature: {
+    moderateAtOrAbove: 38,
+    urgentAtOrAbove: 39,
+    criticalAtOrAbove: 40,
+    criticalBelow: 35,
+  },
+
+  heartRate: {
+    criticalBelow: 40,
+    urgentAbove: 110,
+    criticalAbove: 130,
+  },
+
+  respiratoryRate: {
+    urgentAbove: 22,
+    criticalAbove: 30,
+  },
+
+  systolicBloodPressure: {
+    criticalBelow: 90,
+  },
+};
+
+export const CRITICAL_SYMPTOM_KEYWORDS = [
+  "chest pain",
+  "loss of consciousness",
+  "unconscious",
+  "seizure",
+  "severe bleeding",
+  "confusion",
+  "stroke",
+  "blue lips",
+  "cyanosis",
+];
+
+export const BREATHING_DIFFICULTY_KEYWORDS = [
+  "breathing difficulty",
+  "difficulty breathing",
+  "shortness of breath",
+  "breathlessness",
+];
+
+export const SAFETY_NOTICE =
+  "This system is a triage-support aid and not a diagnosis. A qualified healthcare professional must review the patient and make the final clinical decision.";

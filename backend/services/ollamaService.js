@@ -1,11 +1,5 @@
+import { OLLAMA_CONFIG } from "../config/constants.js";
 import { buildClinicalPrompt } from "./promptBuilder.js";
-
-const OLLAMA_URL =
-  process.env.OLLAMA_URL ||
-  "http://127.0.0.1:11434";
-
-const OLLAMA_MODEL =
-  process.env.OLLAMA_MODEL || "llama3.2";
 
 function extractJSON(text) {
   if (!text) {
@@ -25,7 +19,7 @@ function extractJSON(text) {
 
     if (start === -1 || end === -1 || end <= start) {
       throw new Error(
-        "No valid JSON object was found in the Ollama response."
+        "Ollama response did not contain a valid JSON object."
       );
     }
 
@@ -33,8 +27,46 @@ function extractJSON(text) {
   }
 }
 
+async function fetchWithTimeout(
+  url,
+  options = {},
+  timeoutMs = OLLAMA_CONFIG.requestTimeoutMs
+) {
+  const controller = new AbortController();
+
+  const timeout = setTimeout(() => {
+    controller.abort();
+  }, timeoutMs);
+
+  try {
+    return await fetch(url, {
+      ...options,
+      signal: controller.signal,
+    });
+  } catch (error) {
+    if (error.name === "AbortError") {
+      throw new Error(
+        `Ollama request timed out after ${timeoutMs} ms.`
+      );
+    }
+
+    throw error;
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
 export async function checkOllamaStatus() {
-  const response = await fetch(`${OLLAMA_URL}/api/tags`);
+  const response = await fetchWithTimeout(
+    `${OLLAMA_CONFIG.url}/api/tags`,
+    {
+      method: "GET",
+      headers: {
+        Accept: "application/json",
+      },
+    },
+    10000
+  );
 
   if (!response.ok) {
     throw new Error(
@@ -44,21 +76,26 @@ export async function checkOllamaStatus() {
 
   const data = await response.json();
 
-  const models =
-    data.models?.map((model) => model.name) || [];
+  const availableModels = Array.isArray(data.models)
+    ? data.models
+        .map((model) => model?.name)
+        .filter(Boolean)
+    : [];
 
-  const modelAvailable = models.some(
-    (model) =>
-      model === OLLAMA_MODEL ||
-      model.startsWith(`${OLLAMA_MODEL}:`)
+  const modelAvailable = availableModels.some(
+    (modelName) =>
+      modelName === OLLAMA_CONFIG.model ||
+      modelName.startsWith(
+        `${OLLAMA_CONFIG.model}:`
+      )
   );
 
   return {
     online: true,
-    url: OLLAMA_URL,
-    model: OLLAMA_MODEL,
+    url: OLLAMA_CONFIG.url,
+    configuredModel: OLLAMA_CONFIG.model,
     modelAvailable,
-    availableModels: models,
+    availableModels,
   };
 }
 
@@ -67,37 +104,86 @@ export async function generateClinicalReasoning(
 ) {
   const prompt = buildClinicalPrompt(assessment);
 
-  const response = await fetch(
-    `${OLLAMA_URL}/api/generate`,
+  const response = await fetchWithTimeout(
+    `${OLLAMA_CONFIG.url}/api/generate`,
     {
       method: "POST",
 
       headers: {
         "Content-Type": "application/json",
+        Accept: "application/json",
       },
 
       body: JSON.stringify({
-        model: OLLAMA_MODEL,
+        model: OLLAMA_CONFIG.model,
         prompt,
         stream: false,
         format: "json",
 
         options: {
-          temperature: 0.1,
+          temperature:
+            OLLAMA_CONFIG.generationOptions
+              .temperature,
+
+          top_p:
+            OLLAMA_CONFIG.generationOptions
+              .topP,
         },
       }),
     }
   );
 
   if (!response.ok) {
-    const details = await response.text();
+    const errorText = await response.text();
 
     throw new Error(
-      `Ollama request failed with status ${response.status}: ${details}`
+      `Ollama generation failed with status ${response.status}: ${errorText}`
     );
   }
 
   const data = await response.json();
 
-  return extractJSON(data.response);
+  if (!data.response) {
+    throw new Error(
+      "Ollama returned no generated content."
+    );
+  }
+
+  const parsed = extractJSON(data.response);
+
+  return {
+    summary:
+      typeof parsed.summary === "string"
+        ? parsed.summary.trim()
+        : "",
+
+    keyConcerns: Array.isArray(
+      parsed.keyConcerns
+    )
+      ? parsed.keyConcerns
+      : [],
+
+    suggestedQuestions: Array.isArray(
+      parsed.suggestedQuestions
+    )
+      ? parsed.suggestedQuestions
+      : [],
+
+    metadata: {
+      provider: "ollama",
+      model: OLLAMA_CONFIG.model,
+
+      totalDuration:
+        data.total_duration ?? null,
+
+      loadDuration:
+        data.load_duration ?? null,
+
+      promptEvaluationCount:
+        data.prompt_eval_count ?? null,
+
+      evaluationCount:
+        data.eval_count ?? null,
+    },
+  };
 }

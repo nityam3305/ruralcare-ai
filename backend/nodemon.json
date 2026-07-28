@@ -1,0 +1,17 @@
+{
+  "watch": [
+    "server.js",
+    "config",
+    "middleware",
+    "routes",
+    "services",
+    "utils"
+  ],
+  "ext": "js",
+  "ignore": [
+    "node_modules/**",
+    "data/**",
+    "*.log"
+  ],
+  "exec": "node server.js"
+}

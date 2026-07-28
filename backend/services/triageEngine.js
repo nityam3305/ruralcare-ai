@@ -1,244 +1,710 @@
-const PRIORITY_RANK = {
-  Low: 1,
-  Moderate: 2,
-  Urgent: 3,
-  Critical: 4,
-};
+import {
+  BREATHING_DIFFICULTY_KEYWORDS,
+  CRITICAL_SYMPTOM_KEYWORDS,
+  PRIORITIES,
+  PRIORITY_RANK,
+  TRIAGE_THRESHOLDS,
+} from "../config/constants.js";
+
+function normalizeText(value) {
+  return String(value ?? "")
+    .trim()
+    .toLowerCase();
+}
 
 function normalizeSymptoms(symptoms = []) {
-  return symptoms.map((symptom) =>
-    String(symptom?.name || symptom || "")
-      .trim()
-      .toLowerCase()
+  if (!Array.isArray(symptoms)) {
+    return [];
+  }
+
+  return symptoms
+    .map((symptom) => ({
+      name: normalizeText(
+        symptom?.name ?? symptom
+      ),
+
+      confidence: normalizeText(
+        symptom?.confidence
+      ),
+    }))
+    .filter((symptom) => symptom.name);
+}
+
+function containsKeyword(
+  symptoms,
+  keywords
+) {
+  return symptoms.some((symptom) =>
+    keywords.some((keyword) =>
+      symptom.name.includes(
+        keyword.toLowerCase()
+      )
+    )
   );
 }
 
-function includesAnyKeyword(values, keywords) {
-  return values.some((value) =>
-    keywords.some((keyword) => value.includes(keyword))
-  );
+function findMatchingSymptoms(
+  symptoms,
+  keywords
+) {
+  return symptoms
+    .filter((symptom) =>
+      keywords.some((keyword) =>
+        symptom.name.includes(
+          keyword.toLowerCase()
+        )
+      )
+    )
+    .map((symptom) => symptom.name);
 }
 
-const triageRules = [
+function symptomRequiresVerification(
+  symptoms,
+  keywords
+) {
+  return symptoms.some((symptom) => {
+    const matchingName = keywords.some(
+      (keyword) =>
+        symptom.name.includes(
+          keyword.toLowerCase()
+        )
+    );
+
+    const uncertain =
+      symptom.confidence.includes("verify") ||
+      symptom.confidence.includes(
+        "uncertain"
+      ) ||
+      symptom.confidence.includes(
+        "low confidence"
+      );
+
+    return matchingName && uncertain;
+  });
+}
+
+const TRIAGE_RULES = [
   {
-    id: "CRITICAL_OXYGEN",
-    priority: "Critical",
-    condition: ({ oxygen }) =>
-      Number.isFinite(oxygen) && oxygen < 90,
-    reason: ({ oxygen }) =>
-      `Oxygen saturation is critically low at ${oxygen}%.`,
+    id: "CRITICAL_LOW_OXYGEN",
+    title: "Critically low oxygen saturation",
+    priority: PRIORITIES.CRITICAL,
+    category: "oxygen",
+
+    check: ({ oxygen }) =>
+      Number.isFinite(oxygen) &&
+      oxygen <
+        TRIAGE_THRESHOLDS.oxygen
+          .criticalBelow,
+
+    buildResult: ({ oxygen }) => ({
+      observedValue: oxygen,
+      unit: "%",
+      operator: "<",
+      threshold:
+        TRIAGE_THRESHOLDS.oxygen
+          .criticalBelow,
+
+      reason:
+        `Oxygen saturation is critically low at ${oxygen}%.`,
+    }),
   },
 
   {
-    id: "CRITICAL_BREATHING_LOW_OXYGEN",
-    priority: "Critical",
-    condition: ({ oxygen, hasBreathingDifficulty }) =>
-      hasBreathingDifficulty &&
+    id: "CRITICAL_BREATHING_WITH_LOW_OXYGEN",
+    title:
+      "Breathing difficulty with reduced oxygen",
+    priority: PRIORITIES.CRITICAL,
+    category: "respiratory",
+
+    check: ({
+      breathingDifficulty,
+      oxygen,
+    }) =>
+      breathingDifficulty &&
       Number.isFinite(oxygen) &&
-      oxygen < 94,
-    reason: () =>
-      "Breathing difficulty was reported alongside reduced oxygen saturation.",
+      oxygen <
+        TRIAGE_THRESHOLDS.oxygen
+          .urgentBelow,
+
+    buildResult: ({
+      oxygen,
+      breathingNeedsVerification,
+    }) => ({
+      observedValue: oxygen,
+      unit: "%",
+      operator: "<",
+      threshold:
+        TRIAGE_THRESHOLDS.oxygen
+          .urgentBelow,
+
+      reason:
+        breathingNeedsVerification
+          ? "Breathing difficulty requires nurse verification and was reported alongside reduced oxygen saturation."
+          : "Breathing difficulty was reported alongside reduced oxygen saturation.",
+    }),
+  },
+
+  {
+    id: "CRITICAL_VERY_HIGH_TEMPERATURE",
+    title: "Critically high temperature",
+    priority: PRIORITIES.CRITICAL,
+    category: "temperature",
+
+    check: ({ temperature }) =>
+      Number.isFinite(temperature) &&
+      temperature >=
+        TRIAGE_THRESHOLDS.temperature
+          .criticalAtOrAbove,
+
+    buildResult: ({ temperature }) => ({
+      observedValue: temperature,
+      unit: "°C",
+      operator: ">=",
+      threshold:
+        TRIAGE_THRESHOLDS.temperature
+          .criticalAtOrAbove,
+
+      reason:
+        `Temperature is critically elevated at ${temperature}°C.`,
+    }),
+  },
+
+  {
+    id: "CRITICAL_VERY_LOW_TEMPERATURE",
+    title: "Critically low temperature",
+    priority: PRIORITIES.CRITICAL,
+    category: "temperature",
+
+    check: ({ temperature }) =>
+      Number.isFinite(temperature) &&
+      temperature <
+        TRIAGE_THRESHOLDS.temperature
+          .criticalBelow,
+
+    buildResult: ({ temperature }) => ({
+      observedValue: temperature,
+      unit: "°C",
+      operator: "<",
+      threshold:
+        TRIAGE_THRESHOLDS.temperature
+          .criticalBelow,
+
+      reason:
+        `Temperature is critically low at ${temperature}°C.`,
+    }),
   },
 
   {
     id: "CRITICAL_LOW_SYSTOLIC_BP",
-    priority: "Critical",
-    condition: ({ systolic }) =>
-      Number.isFinite(systolic) && systolic < 90,
-    reason: ({ systolic }) =>
-      `Systolic blood pressure is critically low at ${systolic} mmHg.`,
-  },
+    title:
+      "Critically low systolic blood pressure",
+    priority: PRIORITIES.CRITICAL,
+    category: "blood-pressure",
 
-  {
-    id: "CRITICAL_HIGH_RESPIRATORY_RATE",
-    priority: "Critical",
-    condition: ({ respiratoryRate }) =>
-      Number.isFinite(respiratoryRate) &&
-      respiratoryRate > 30,
-    reason: ({ respiratoryRate }) =>
-      `Respiratory rate is critically elevated at ${respiratoryRate}/min.`,
+    check: ({ systolic }) =>
+      Number.isFinite(systolic) &&
+      systolic <
+        TRIAGE_THRESHOLDS
+          .systolicBloodPressure
+          .criticalBelow,
+
+    buildResult: ({ systolic }) => ({
+      observedValue: systolic,
+      unit: "mmHg",
+      operator: "<",
+      threshold:
+        TRIAGE_THRESHOLDS
+          .systolicBloodPressure
+          .criticalBelow,
+
+      reason:
+        `Systolic blood pressure is critically low at ${systolic} mmHg.`,
+    }),
   },
 
   {
     id: "CRITICAL_HIGH_HEART_RATE",
-    priority: "Critical",
-    condition: ({ heartRate }) =>
-      Number.isFinite(heartRate) && heartRate > 130,
-    reason: ({ heartRate }) =>
-      `Heart rate is critically elevated at ${heartRate} bpm.`,
+    title: "Critically high heart rate",
+    priority: PRIORITIES.CRITICAL,
+    category: "heart-rate",
+
+    check: ({ heartRate }) =>
+      Number.isFinite(heartRate) &&
+      heartRate >
+        TRIAGE_THRESHOLDS.heartRate
+          .criticalAbove,
+
+    buildResult: ({ heartRate }) => ({
+      observedValue: heartRate,
+      unit: "bpm",
+      operator: ">",
+      threshold:
+        TRIAGE_THRESHOLDS.heartRate
+          .criticalAbove,
+
+      reason:
+        `Heart rate is critically elevated at ${heartRate} bpm.`,
+    }),
   },
 
   {
     id: "CRITICAL_LOW_HEART_RATE",
-    priority: "Critical",
-    condition: ({ heartRate }) =>
-      Number.isFinite(heartRate) && heartRate < 40,
-    reason: ({ heartRate }) =>
-      `Heart rate is critically low at ${heartRate} bpm.`,
+    title: "Critically low heart rate",
+    priority: PRIORITIES.CRITICAL,
+    category: "heart-rate",
+
+    check: ({ heartRate }) =>
+      Number.isFinite(heartRate) &&
+      heartRate <
+        TRIAGE_THRESHOLDS.heartRate
+          .criticalBelow,
+
+    buildResult: ({ heartRate }) => ({
+      observedValue: heartRate,
+      unit: "bpm",
+      operator: "<",
+      threshold:
+        TRIAGE_THRESHOLDS.heartRate
+          .criticalBelow,
+
+      reason:
+        `Heart rate is critically low at ${heartRate} bpm.`,
+    }),
+  },
+
+  {
+    id: "CRITICAL_HIGH_RESPIRATORY_RATE",
+    title:
+      "Critically high respiratory rate",
+    priority: PRIORITIES.CRITICAL,
+    category: "respiratory",
+
+    check: ({ respiratoryRate }) =>
+      Number.isFinite(
+        respiratoryRate
+      ) &&
+      respiratoryRate >
+        TRIAGE_THRESHOLDS
+          .respiratoryRate
+          .criticalAbove,
+
+    buildResult: ({
+      respiratoryRate,
+    }) => ({
+      observedValue: respiratoryRate,
+      unit: "/min",
+      operator: ">",
+      threshold:
+        TRIAGE_THRESHOLDS
+          .respiratoryRate
+          .criticalAbove,
+
+      reason:
+        `Respiratory rate is critically elevated at ${respiratoryRate}/min.`,
+    }),
   },
 
   {
     id: "CRITICAL_RED_FLAG_SYMPTOM",
-    priority: "Critical",
-    condition: ({ matchedCriticalSymptoms }) =>
+    title: "Critical warning symptom",
+    priority: PRIORITIES.CRITICAL,
+    category: "symptoms",
+
+    check: ({
+      matchedCriticalSymptoms,
+    }) =>
       matchedCriticalSymptoms.length > 0,
-    reason: ({ matchedCriticalSymptoms }) =>
-      `Critical warning symptom reported: ${matchedCriticalSymptoms.join(
-        ", "
-      )}.`,
+
+    buildResult: ({
+      matchedCriticalSymptoms,
+    }) => ({
+      observedValue:
+        matchedCriticalSymptoms.join(", "),
+
+      unit: null,
+      operator: "contains",
+      threshold: "critical symptom list",
+
+      reason:
+        `Critical warning symptom reported: ${matchedCriticalSymptoms.join(
+          ", "
+        )}.`,
+    }),
   },
 
   {
-    id: "URGENT_OXYGEN",
-    priority: "Urgent",
-    condition: ({ oxygen }) =>
+    id: "URGENT_LOW_OXYGEN",
+    title: "Reduced oxygen saturation",
+    priority: PRIORITIES.URGENT,
+    category: "oxygen",
+
+    check: ({ oxygen }) =>
       Number.isFinite(oxygen) &&
-      oxygen >= 90 &&
-      oxygen < 94,
-    reason: ({ oxygen }) =>
-      `Oxygen saturation is below the expected range at ${oxygen}%.`,
+      oxygen >=
+        TRIAGE_THRESHOLDS.oxygen
+          .criticalBelow &&
+      oxygen <
+        TRIAGE_THRESHOLDS.oxygen
+          .urgentBelow,
+
+    buildResult: ({ oxygen }) => ({
+      observedValue: oxygen,
+      unit: "%",
+      operator: "<",
+      threshold:
+        TRIAGE_THRESHOLDS.oxygen
+          .urgentBelow,
+
+      reason:
+        `Oxygen saturation is below the configured expected range at ${oxygen}%.`,
+    }),
   },
 
   {
     id: "URGENT_BREATHING_DIFFICULTY",
-    priority: "Urgent",
-    condition: ({ hasBreathingDifficulty }) =>
-      hasBreathingDifficulty,
-    reason: () =>
-      "Breathing difficulty was reported and requires clinical verification.",
+    title: "Breathing difficulty",
+    priority: PRIORITIES.URGENT,
+    category: "respiratory",
+
+    check: ({
+      breathingDifficulty,
+    }) => breathingDifficulty,
+
+    buildResult: ({
+      breathingNeedsVerification,
+    }) => ({
+      observedValue:
+        breathingNeedsVerification
+          ? "Reported — verification required"
+          : "Reported",
+
+      unit: null,
+      operator: "present",
+      threshold: true,
+
+      reason:
+        breathingNeedsVerification
+          ? "Breathing difficulty was reported with uncertainty and requires urgent nurse verification."
+          : "Breathing difficulty requires urgent clinical assessment.",
+    }),
   },
 
   {
     id: "URGENT_HIGH_TEMPERATURE",
-    priority: "Urgent",
-    condition: ({ temperature }) =>
-      Number.isFinite(temperature) && temperature >= 39,
-    reason: ({ temperature }) =>
-      `High temperature was recorded at ${temperature}°C.`,
+    title: "High temperature",
+    priority: PRIORITIES.URGENT,
+    category: "temperature",
+
+    check: ({ temperature }) =>
+      Number.isFinite(temperature) &&
+      temperature >=
+        TRIAGE_THRESHOLDS.temperature
+          .urgentAtOrAbove &&
+      temperature <
+        TRIAGE_THRESHOLDS.temperature
+          .criticalAtOrAbove,
+
+    buildResult: ({ temperature }) => ({
+      observedValue: temperature,
+      unit: "°C",
+      operator: ">=",
+      threshold:
+        TRIAGE_THRESHOLDS.temperature
+          .urgentAtOrAbove,
+
+      reason:
+        `High temperature was recorded at ${temperature}°C.`,
+    }),
   },
 
   {
-    id: "URGENT_RESPIRATORY_RATE",
-    priority: "Urgent",
-    condition: ({ respiratoryRate }) =>
-      Number.isFinite(respiratoryRate) &&
-      respiratoryRate > 22 &&
-      respiratoryRate <= 30,
-    reason: ({ respiratoryRate }) =>
-      `Respiratory rate is elevated at ${respiratoryRate}/min.`,
-  },
+    id: "URGENT_HIGH_HEART_RATE",
+    title: "Elevated heart rate",
+    priority: PRIORITIES.URGENT,
+    category: "heart-rate",
 
-  {
-    id: "URGENT_HEART_RATE",
-    priority: "Urgent",
-    condition: ({ heartRate }) =>
+    check: ({ heartRate }) =>
       Number.isFinite(heartRate) &&
-      heartRate > 110 &&
-      heartRate <= 130,
-    reason: ({ heartRate }) =>
-      `Heart rate is elevated at ${heartRate} bpm.`,
+      heartRate >
+        TRIAGE_THRESHOLDS.heartRate
+          .urgentAbove &&
+      heartRate <=
+        TRIAGE_THRESHOLDS.heartRate
+          .criticalAbove,
+
+    buildResult: ({ heartRate }) => ({
+      observedValue: heartRate,
+      unit: "bpm",
+      operator: ">",
+      threshold:
+        TRIAGE_THRESHOLDS.heartRate
+          .urgentAbove,
+
+      reason:
+        `Heart rate is elevated at ${heartRate} bpm.`,
+    }),
+  },
+
+  {
+    id: "URGENT_HIGH_RESPIRATORY_RATE",
+    title:
+      "Elevated respiratory rate",
+    priority: PRIORITIES.URGENT,
+    category: "respiratory",
+
+    check: ({ respiratoryRate }) =>
+      Number.isFinite(
+        respiratoryRate
+      ) &&
+      respiratoryRate >
+        TRIAGE_THRESHOLDS
+          .respiratoryRate
+          .urgentAbove &&
+      respiratoryRate <=
+        TRIAGE_THRESHOLDS
+          .respiratoryRate
+          .criticalAbove,
+
+    buildResult: ({
+      respiratoryRate,
+    }) => ({
+      observedValue: respiratoryRate,
+      unit: "/min",
+      operator: ">",
+      threshold:
+        TRIAGE_THRESHOLDS
+          .respiratoryRate
+          .urgentAbove,
+
+      reason:
+        `Respiratory rate is elevated at ${respiratoryRate}/min.`,
+    }),
   },
 
   {
     id: "MODERATE_FEVER",
-    priority: "Moderate",
-    condition: ({ temperature }) =>
+    title: "Moderate fever",
+    priority: PRIORITIES.MODERATE,
+    category: "temperature",
+
+    check: ({ temperature }) =>
       Number.isFinite(temperature) &&
-      temperature >= 38 &&
-      temperature < 39,
-    reason: ({ temperature }) =>
-      `Elevated temperature was recorded at ${temperature}°C.`,
+      temperature >=
+        TRIAGE_THRESHOLDS.temperature
+          .moderateAtOrAbove &&
+      temperature <
+        TRIAGE_THRESHOLDS.temperature
+          .urgentAtOrAbove,
+
+    buildResult: ({ temperature }) => ({
+      observedValue: temperature,
+      unit: "°C",
+      operator: ">=",
+      threshold:
+        TRIAGE_THRESHOLDS.temperature
+          .moderateAtOrAbove,
+
+      reason:
+        `Elevated temperature was recorded at ${temperature}°C.`,
+    }),
   },
 ];
 
-export function calculateTriage(vitals = {}, symptoms = []) {
-  const symptomNames = normalizeSymptoms(symptoms);
+function calculateRuleConfidence({
+  priority,
+  triggeredRules,
+}) {
+  const highestPriorityCount =
+    triggeredRules.filter(
+      (rule) =>
+        rule.priority === priority
+    ).length;
 
-  const criticalKeywords = [
-    "chest pain",
-    "loss of consciousness",
-    "unconscious",
-    "seizure",
-    "severe bleeding",
-    "confusion",
-    "stroke",
-    "blue lips",
-    "cyanosis",
-  ];
+  const totalTriggered =
+    triggeredRules.length;
 
-  const breathingKeywords = [
-    "breathing difficulty",
-    "difficulty breathing",
-    "shortness of breath",
-    "breathlessness",
-  ];
+  const baseConfidence = {
+    [PRIORITIES.CRITICAL]: 94,
+    [PRIORITIES.URGENT]: 88,
+    [PRIORITIES.MODERATE]: 80,
+    [PRIORITIES.LOW]: 75,
+  };
 
-  const matchedCriticalSymptoms = symptomNames.filter((symptom) =>
-    criticalKeywords.some((keyword) =>
-      symptom.includes(keyword)
-    )
+  const base =
+    baseConfidence[priority] ?? 75;
+
+  const additionalEvidence =
+    Math.max(
+      0,
+      highestPriorityCount - 1
+    ) * 2;
+
+  const supportingEvidence =
+    Math.max(
+      0,
+      totalTriggered -
+        highestPriorityCount
+    );
+
+  return Math.min(
+    99,
+    base +
+      additionalEvidence +
+      supportingEvidence
   );
+}
+
+export function calculateTriage(
+  vitals = {},
+  symptoms = []
+) {
+  const normalizedSymptoms =
+    normalizeSymptoms(symptoms);
 
   const context = {
     oxygen: Number(vitals.oxygen),
-    heartRate: Number(vitals.heartRate),
-    respiratoryRate: Number(vitals.respiratoryRate),
-    temperature: Number(vitals.temperature),
-    systolic: Number(vitals.systolic),
-    diastolic: Number(vitals.diastolic),
 
-    hasBreathingDifficulty: includesAnyKeyword(
-      symptomNames,
-      breathingKeywords
+    temperature: Number(
+      vitals.temperature
     ),
 
-    matchedCriticalSymptoms,
+    heartRate: Number(
+      vitals.heartRate
+    ),
+
+    respiratoryRate: Number(
+      vitals.respiratoryRate
+    ),
+
+    systolic: Number(vitals.systolic),
+
+    diastolic: Number(
+      vitals.diastolic
+    ),
+
+    breathingDifficulty:
+      containsKeyword(
+        normalizedSymptoms,
+        BREATHING_DIFFICULTY_KEYWORDS
+      ),
+
+    breathingNeedsVerification:
+      symptomRequiresVerification(
+        normalizedSymptoms,
+        BREATHING_DIFFICULTY_KEYWORDS
+      ),
+
+    matchedCriticalSymptoms:
+      findMatchingSymptoms(
+        normalizedSymptoms,
+        CRITICAL_SYMPTOM_KEYWORDS
+      ),
   };
 
-  const matchedRules = triageRules
-    .filter((rule) => {
+  const triggeredRules =
+    TRIAGE_RULES.flatMap((rule) => {
       try {
-        return rule.condition(context);
-      } catch {
-        return false;
-      }
-    })
-    .map((rule) => ({
-      id: rule.id,
-      priority: rule.priority,
-      reason: rule.reason(context),
-    }));
+        if (!rule.check(context)) {
+          return [];
+        }
 
-  if (matchedRules.length === 0) {
+        const details =
+          rule.buildResult(context);
+
+        return [
+          {
+            id: rule.id,
+            title: rule.title,
+            category: rule.category,
+            priority: rule.priority,
+            severity:
+              rule.priority.toLowerCase(),
+
+            ...details,
+          },
+        ];
+      } catch (error) {
+        console.error(
+          `Triage rule failed: ${rule.id}`,
+          error
+        );
+
+        return [];
+      }
+    });
+
+  if (triggeredRules.length === 0) {
     return {
-      priority: "Low",
+      priority: PRIORITIES.LOW,
+
+      confidence: 75,
+
+      confidenceType:
+        "deterministic-rule-match-strength",
+
       reasons: [
-        "No configured critical, urgent, or moderate rule was triggered.",
+        "No configured critical, urgent, or moderate safety rule was triggered.",
       ],
+
       triggeredRules: [],
+
+      evaluatedRuleCount:
+        TRIAGE_RULES.length,
+
+      disclaimer:
+        "This confidence value represents deterministic rule-match strength, not diagnostic certainty.",
     };
   }
 
-  const highestPriority = matchedRules.reduce(
-    (highest, rule) =>
-      PRIORITY_RANK[rule.priority] >
-      PRIORITY_RANK[highest]
-        ? rule.priority
-        : highest,
-    "Low"
-  );
+  const highestPriority =
+    triggeredRules.reduce(
+      (highest, current) =>
+        PRIORITY_RANK[
+          current.priority
+        ] >
+        PRIORITY_RANK[highest]
+          ? current.priority
+          : highest,
+      PRIORITIES.LOW
+    );
 
-  const highestPriorityRules = matchedRules.filter(
-    (rule) =>
-      PRIORITY_RANK[rule.priority] ===
-      PRIORITY_RANK[highestPriority]
-  );
+  const highestPriorityRules =
+    triggeredRules.filter(
+      (rule) =>
+        rule.priority ===
+        highestPriority
+    );
+
+  const confidence =
+    calculateRuleConfidence({
+      priority: highestPriority,
+      triggeredRules,
+    });
 
   return {
     priority: highestPriority,
-    reasons: highestPriorityRules.map(
-      (rule) => rule.reason
-    ),
-    triggeredRules: matchedRules.map((rule) => rule.id),
+
+    confidence,
+
+    confidenceType:
+      "deterministic-rule-match-strength",
+
+    reasons:
+      highestPriorityRules.map(
+        (rule) => rule.reason
+      ),
+
+    triggeredRules,
+
+    highestPriorityRules:
+      highestPriorityRules.map(
+        (rule) => rule.id
+      ),
+
+    evaluatedRuleCount:
+      TRIAGE_RULES.length,
+
+    disclaimer:
+      "This confidence value represents deterministic rule-match strength, not diagnostic certainty.",
   };
 }

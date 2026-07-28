@@ -1,2 +1,7 @@
 node_modules/
 .env
+
+data/assessments.json
+data/assessments.backup.json
+data/assessments.tmp.json
+data/assessments.corrupt-*.json

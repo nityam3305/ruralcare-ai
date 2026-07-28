@@ -4,201 +4,165 @@ import dotenv from "dotenv";
 
 dotenv.config();
 
-import { calculateTriage } from "./services/triageEngine.js";
+import {
+  APP_CONFIG,
+  SERVER_CONFIG,
+} from "./config/constants.js";
+
+import clinicalRouter from "./routes/clinical.js";
+import healthRouter from "./routes/health.js";
+import ollamaRouter from "./routes/ollama.js";
+import assessmentRouter from "./routes/assessments.js";
+import statisticsRouter from "./routes/statistics.js";
+import doctorReviewRouter from "./routes/doctorReview.js";
+import queueRouter from "./routes/queue.js";
 
 import {
-  checkOllamaStatus,
-  generateClinicalReasoning,
-} from "./services/ollamaService.js";
+  errorHandler,
+  notFoundHandler,
+} from "./middleware/errorHandler.js";
 
 import {
-  createFallbackReasoning,
-  sanitizeClinicalResponse,
-} from "./utils/clinicalResponse.js";
-
-import { validateAssessment } from "./utils/validateAssessment.js";
+  requestContext,
+} from "./middleware/requestContext.js";
 
 const app = express();
 
-const PORT = process.env.PORT || 5000;
+app.disable("x-powered-by");
 
 app.use(
   cors({
-    origin: true,
-    methods: ["GET", "POST", "OPTIONS"],
-    allowedHeaders: ["Content-Type"],
+    origin: [
+      SERVER_CONFIG.frontendUrl,
+      "http://127.0.0.1:5173",
+      "http://localhost:5173",
+    ],
+
+    methods: [
+      "GET",
+      "POST",
+      "PATCH",
+      "DELETE",
+      "OPTIONS",
+    ],
+
+    allowedHeaders: [
+      "Content-Type",
+      "X-Request-ID",
+    ],
+
+    exposedHeaders: [
+      "X-Request-ID",
+    ],
   })
 );
 
-app.use(express.json());
-
-app.get("/", (req, res) => {
-  res.json({
-    success: true,
-    message: "Rural Care AI backend is running.",
-  });
-});
-
-app.get("/api/health", async (req, res) => {
-  try {
-    const ollama = await checkOllamaStatus();
-
-    return res.json({
-      status: "ok",
-      backend: "online",
-      ollama,
-    });
-  } catch (error) {
-    return res.status(503).json({
-      status: "degraded",
-      backend: "online",
-
-      ollama: {
-        online: false,
-        error: error.message,
-      },
-    });
-  }
-});
-
-app.post(
-  "/api/clinical-reasoning",
-  async (req, res) => {
-    const validation = validateAssessment(req.body);
-
-    if (!validation.valid) {
-      return res.status(400).json({
-        success: false,
-        aiAvailable: false,
-        error: "Invalid patient assessment.",
-        validationErrors: validation.errors,
-      });
-    }
-
-    const {
-      patient = {},
-      symptoms = [],
-      vitals = {},
-      triageResult: frontendTriageResult,
-    } = req.body;
-
-    const calculatedTriageResult = calculateTriage(
-      vitals,
-      symptoms
-    );
-
-    const assessment = {
-      patient,
-      symptoms,
-      vitals,
-      triageResult: calculatedTriageResult,
-    };
-
-    console.log(
-      `[${new Date().toISOString()}] Assessment received for ${
-        patient.patientName || "Unknown patient"
-      }`
-    );
-
-    console.log({
-      patient,
-      symptoms,
-      vitals,
-      backendTriage: calculatedTriageResult,
-      frontendTriage: frontendTriageResult || null,
-    });
-
-    try {
-      const rawReasoning =
-        await generateClinicalReasoning(assessment);
-
-      const clinicalReasoning =
-        sanitizeClinicalResponse({
-          reasoning: rawReasoning,
-          vitals,
-          triageResult: calculatedTriageResult,
-        });
-
-      console.log(
-        "Clinical reasoning generated successfully."
-      );
-
-      return res.json({
-        success: true,
-        aiAvailable: true,
-        provider: "ollama",
-
-        // Old frontend-compatible fields
-        summary: clinicalReasoning.summary,
-        keyConcerns: clinicalReasoning.keyConcerns,
-        suggestedQuestions:
-          clinicalReasoning.suggestedQuestions,
-
-        // New nested structure
-        clinicalReasoning,
-
-        // Backend-authoritative triage result
-        triageResult: calculatedTriageResult,
-
-        safetyNotice:
-          "This is a triage-support tool and not a diagnosis. A qualified healthcare professional must make the final clinical decision.",
-      });
-    } catch (error) {
-      console.error(
-        "Ollama clinical reasoning failed:",
-        error.message
-      );
-
-      const fallbackReasoning =
-        createFallbackReasoning(
-          calculatedTriageResult
-        );
-
-      return res.json({
-        success: true,
-        aiAvailable: false,
-        provider: "deterministic-fallback",
-
-        // Old frontend-compatible fields
-        summary: fallbackReasoning.summary,
-        keyConcerns: fallbackReasoning.keyConcerns,
-        suggestedQuestions:
-          fallbackReasoning.suggestedQuestions,
-
-        // New nested structure
-        clinicalReasoning: fallbackReasoning,
-
-        triageResult: calculatedTriageResult,
-
-        safetyNotice:
-          "Local AI reasoning is unavailable. The deterministic triage result remains active and requires professional review.",
-      });
-    }
-  }
+app.use(
+  express.json({
+    limit: "1mb",
+  })
 );
 
-app.use((req, res) => {
-  res.status(404).json({
-    success: false,
-    error: `Route not found: ${req.method} ${req.originalUrl}`,
-  });
+app.use(requestContext);
+
+app.get("/", (req, res) => {
+  return res
+    .status(200)
+    .json({
+      success: true,
+
+      requestId:
+        req.context?.requestId ||
+        null,
+
+      application: {
+        name: APP_CONFIG.name,
+        version: APP_CONFIG.version,
+      },
+
+      message:
+        "Rural Care AI backend is running.",
+
+      endpoints: {
+        health:
+          "/api/health",
+
+        ollamaStatus:
+          "/api/ollama",
+
+        ollamaTest:
+          "/api/ollama/test",
+
+        clinicalReasoning:
+          "/api/clinical-reasoning",
+
+        doctorReview:
+          "/api/doctor-review",
+
+        assessments:
+          "/api/assessments",
+
+        statistics:
+          "/api/statistics",
+      },
+    });
 });
 
-app.use((error, req, res, next) => {
-  console.error("Unexpected backend error:", error);
+app.use(
+  "/api/health",
+  healthRouter
+);
 
-  res.status(500).json({
-    success: false,
-    error: "An unexpected backend error occurred.",
-  });
-});
+app.use(
+  "/api/ollama",
+  ollamaRouter
+);
 
-app.listen(PORT, () => {
-  console.log(
-    `Rural Care AI backend running at http://localhost:${PORT}`
-  );
+app.use(
+  "/api/clinical-reasoning",
+  clinicalRouter
+);
 
-  console.log(
-    `Health check: http://localhost:${PORT}/api/health`
-  );
-});
+app.use(
+  "/api/doctor-review",
+  doctorReviewRouter
+);
+
+app.use(
+  "/api/assessments",
+  assessmentRouter
+);
+
+app.use(
+  "/api/statistics",
+  statisticsRouter
+);
+
+app.use(notFoundHandler);
+app.use(errorHandler);
+
+app.listen(
+  SERVER_CONFIG.port,
+  () => {
+    console.log("");
+    console.log(
+      `${APP_CONFIG.name} backend started`
+    );
+
+    console.log(
+      `Backend: http://localhost:${SERVER_CONFIG.port}`
+    );
+
+    console.log(
+      `Health: http://localhost:${SERVER_CONFIG.port}/api/health`
+    );
+
+    console.log(
+      `Doctor review: http://localhost:${SERVER_CONFIG.port}/api/doctor-review`
+    );
+
+    console.log(
+      `Assessments: http://localhost:${SERVER_CONFIG.port}/api/assessments`
+    );
+  }
+);
