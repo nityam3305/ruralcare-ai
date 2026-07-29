@@ -5,6 +5,19 @@ import React, {
 } from "react";
 
 import {
+  AlertTriangle,
+  ArrowRight,
+  Bot,
+  CheckCircle2,
+  ClipboardCheck,
+  FileText,
+  HeartPulse,
+  Info,
+  ShieldCheck,
+  Stethoscope,
+} from "lucide-react";
+
+import {
   useLocation,
   useNavigate,
 } from "react-router-dom";
@@ -16,11 +29,13 @@ export default function TriageResult({
   const location = useLocation();
   const navigate = useNavigate();
 
-  const [reasoning, setReasoning] =
+  const [clinicalSummary, setClinicalSummary] =
     useState(null);
 
-  const [backendTriageResult, setBackendTriageResult] =
-    useState(null);
+  const [
+    backendTriageResult,
+    setBackendTriageResult,
+  ] = useState(null);
 
   const [loading, setLoading] =
     useState(true);
@@ -30,12 +45,6 @@ export default function TriageResult({
 
   const hasFetchedRef = useRef(false);
 
-  /*
-    Support both possible data sources:
-
-    1. assessmentData passed as a component prop
-    2. React Router navigation state
-  */
   const assessmentData =
     assessmentDataProp ||
     location.state?.assessmentData ||
@@ -64,17 +73,20 @@ export default function TriageResult({
       reasons: [
         "No triage result was available.",
       ],
+      triggeredRules: [],
     };
+
+  const triggeredRules = Array.isArray(
+    finalTriageResult.triggeredRules
+  )
+    ? finalTriageResult.triggeredRules
+    : [];
 
   useEffect(() => {
     if (hasFetchedRef.current) {
       return;
     }
 
-    /*
-      Do not call the backend until the required
-      assessment data is actually available.
-    */
     if (
       !patient ||
       Object.keys(patient).length === 0 ||
@@ -97,7 +109,7 @@ export default function TriageResult({
 
     hasFetchedRef.current = true;
 
-    async function fetchClinicalReasoning() {
+    async function fetchClinicalSummary() {
       setLoading(true);
       setError("");
 
@@ -109,11 +121,6 @@ export default function TriageResult({
           triageResult:
             frontendTriageResult,
         };
-
-        console.log(
-          "Sending clinical assessment:",
-          requestBody
-        );
 
         const response = await fetch(
           "http://localhost:5000/api/clinical-reasoning",
@@ -150,49 +157,60 @@ export default function TriageResult({
           );
         }
 
-        /*
-          The backend returns both:
-
-          data.summary
-          data.keyConcerns
-          data.suggestedQuestions
-
-          and:
-
-          data.clinicalReasoning
-        */
-        const clinicalReasoning =
+        const returnedSummary =
+          data.clinicalSummary ||
           data.clinicalReasoning || {
             summary: data.summary,
-            keyConcerns:
+
+            keyFindings:
+              data.keyFindings ||
               data.keyConcerns,
+
             suggestedQuestions:
               data.suggestedQuestions,
+
+            source:
+              data.provider,
           };
 
-        setReasoning({
-          summary:
-            clinicalReasoning?.summary ||
-            "Clinical reasoning support was generated.",
-
-          keyConcerns: Array.isArray(
-            clinicalReasoning?.keyConcerns
+        const keyFindings =
+          Array.isArray(
+            returnedSummary?.keyFindings
           )
-            ? clinicalReasoning.keyConcerns
-            : [],
+            ? returnedSummary.keyFindings
+            : Array.isArray(
+                  returnedSummary?.keyConcerns
+                )
+              ? returnedSummary.keyConcerns
+              : [];
+
+        setClinicalSummary({
+          summary:
+            returnedSummary?.summary ||
+            "The recorded assessment should be reviewed directly by the nurse.",
+
+          keyFindings,
 
           suggestedQuestions:
             Array.isArray(
-              clinicalReasoning?.suggestedQuestions
+              returnedSummary
+                ?.suggestedQuestions
             )
-              ? clinicalReasoning.suggestedQuestions
+              ? returnedSummary.suggestedQuestions
               : [],
 
-          aiAvailable:
-            data.aiAvailable !== false,
+          source:
+            returnedSummary?.source ||
+            data.provider ||
+            "unknown",
 
-          provider:
-            data.provider || "unknown",
+          aiAvailable:
+            data.aiAvailable === true,
+
+          metadata:
+            returnedSummary?.metadata ||
+            data.aiMetadata ||
+            {},
         });
 
         if (data.triageResult) {
@@ -202,36 +220,43 @@ export default function TriageResult({
         }
       } catch (requestError) {
         console.error(
-          "Failed to fetch clinical reasoning:",
+          "Failed to fetch clinical assessment summary:",
           requestError
         );
 
         setError(requestError.message);
 
-        setReasoning({
+        setClinicalSummary({
           summary:
-            "Clinical reasoning support is temporarily unavailable.",
+            "The clinical summary service is temporarily unavailable. Review the recorded vital signs, symptoms, and deterministic safety triggers directly.",
 
-          keyConcerns:
+          keyFindings:
             frontendTriageResult?.reasons ||
             [
               "Review the recorded vital signs and reported symptoms directly.",
             ],
 
           suggestedQuestions: [
-            "Confirm symptom onset and progression.",
-            "Re-evaluate the patient's current vital signs.",
+            "Can the abnormal vital signs be repeated and confirmed?",
+            "When did the reported symptoms begin?",
+            "Has the patient's condition changed since arrival?",
           ],
 
+          source:
+            "frontend-fallback",
+
           aiAvailable: false,
-          provider: "frontend-fallback",
+
+          metadata: {
+            fallbackUsed: true,
+          },
         });
       } finally {
         setLoading(false);
       }
     }
 
-    fetchClinicalReasoning();
+    fetchClinicalSummary();
   }, [
     assessmentData,
     frontendTriageResult,
@@ -240,28 +265,144 @@ export default function TriageResult({
     vitals,
   ]);
 
-  function getPriorityBadgeClass(
-    priority
-  ) {
+  function getPriorityStyles(priority) {
     switch (
-      priority?.toLowerCase()
+      String(priority || "")
+        .trim()
+        .toLowerCase()
     ) {
       case "critical":
-        return "bg-red-600 text-white";
+        return {
+          badge:
+            "bg-red-600 text-white",
+          panel:
+            "border-red-200 bg-red-50",
+          heading:
+            "text-red-900",
+          icon:
+            "text-red-600",
+        };
 
       case "urgent":
-        return "bg-amber-500 text-white";
+        return {
+          badge:
+            "bg-amber-500 text-white",
+          panel:
+            "border-amber-200 bg-amber-50",
+          heading:
+            "text-amber-900",
+          icon:
+            "text-amber-600",
+        };
 
       case "moderate":
-        return "bg-yellow-500 text-white";
+        return {
+          badge:
+            "bg-yellow-500 text-white",
+          panel:
+            "border-yellow-200 bg-yellow-50",
+          heading:
+            "text-yellow-900",
+          icon:
+            "text-yellow-600",
+        };
 
       case "low":
       case "routine":
-        return "bg-green-600 text-white";
+        return {
+          badge:
+            "bg-emerald-600 text-white",
+          panel:
+            "border-emerald-200 bg-emerald-50",
+          heading:
+            "text-emerald-900",
+          icon:
+            "text-emerald-600",
+        };
 
       default:
-        return "bg-slate-600 text-white";
+        return {
+          badge:
+            "bg-slate-600 text-white",
+          panel:
+            "border-slate-200 bg-slate-50",
+          heading:
+            "text-slate-900",
+          icon:
+            "text-slate-600",
+        };
     }
+  }
+
+  function formatClinicalCategory(
+    category
+  ) {
+    const normalized = String(
+      category || ""
+    )
+      .trim()
+      .toUpperCase();
+
+    const categoryMap = {
+      AIRWAY: "Airway",
+      BREATHING: "Breathing",
+      CIRCULATION: "Circulation",
+      DISABILITY: "Disability",
+      EXPOSURE: "Exposure",
+      GENERAL_DANGER_SIGNS:
+        "General Danger Signs",
+      OXYGEN: "Breathing",
+      RESPIRATORY: "Breathing",
+      "HEART-RATE": "Circulation",
+      "BLOOD-PRESSURE": "Circulation",
+      TEMPERATURE: "Exposure",
+      SYMPTOMS:
+        "General Danger Signs",
+    };
+
+    return (
+      categoryMap[normalized] ||
+      category ||
+      "Safety Rule"
+    );
+  }
+
+  function getDocumentationStatus() {
+    const source =
+      clinicalSummary?.source || "";
+
+    const fallbackUsed =
+      clinicalSummary?.metadata
+        ?.fallbackUsed === true ||
+      source.includes("fallback");
+
+    if (fallbackUsed) {
+      return {
+        label:
+          "Deterministic Fallback",
+        className:
+          "bg-amber-100 text-amber-800 border-amber-200",
+      };
+    }
+
+    if (
+      clinicalSummary?.aiAvailable ||
+      source === "validated-local-ai"
+    ) {
+      return {
+        label:
+          "Validated Local AI",
+        className:
+          "bg-emerald-100 text-emerald-800 border-emerald-200",
+      };
+    }
+
+    return {
+      label:
+        "Documentation Support",
+      className:
+        "bg-slate-100 text-slate-700 border-slate-200",
+    };
   }
 
   function handleDashboardNavigation() {
@@ -276,210 +417,433 @@ export default function TriageResult({
     navigate("/dashboard");
   }
 
+  const priorityStyles =
+    getPriorityStyles(
+      finalTriageResult.priority
+    );
+
+  const documentationStatus =
+    getDocumentationStatus();
+
   if (
     !loading &&
     Object.keys(patient).length === 0
   ) {
     return (
-      <div className="max-w-4xl mx-auto p-6">
-        <div className="rounded-lg border border-red-200 bg-red-50 p-6">
-          <h1 className="text-xl font-bold text-red-800">
-            Assessment data unavailable
-          </h1>
+      <div className="min-h-screen bg-slate-50 p-6">
+        <div className="mx-auto max-w-4xl">
+          <div className="rounded-2xl border border-red-200 bg-white p-6 shadow-sm">
+            <div className="flex items-start gap-3">
+              <AlertTriangle className="mt-1 h-6 w-6 text-red-600" />
 
-          <p className="mt-2 text-red-700">
-            The triage result page did not
-            receive the patient's assessment.
-            Return to the assessment flow and
-            submit it again.
-          </p>
+              <div>
+                <h1 className="text-xl font-bold text-red-800">
+                  Assessment data unavailable
+                </h1>
 
-          <button
-            type="button"
-            onClick={() =>
-              navigate("/dashboard")
-            }
-            className="mt-4 rounded-md bg-red-600 px-5 py-2 font-medium text-white hover:bg-red-700"
-          >
-            Return to Dashboard
-          </button>
+                <p className="mt-2 text-red-700">
+                  The triage result page did
+                  not receive the patient's
+                  assessment. Return to the
+                  assessment flow and submit
+                  it again.
+                </p>
+
+                <button
+                  type="button"
+                  onClick={() =>
+                    navigate("/dashboard")
+                  }
+                  className="mt-5 rounded-lg bg-red-600 px-5 py-2.5 font-semibold text-white transition hover:bg-red-700"
+                >
+                  Return to Dashboard
+                </button>
+              </div>
+            </div>
+          </div>
         </div>
       </div>
     );
   }
 
   return (
-    <div className="max-w-4xl mx-auto p-6 space-y-6">
-      <div className="flex items-center justify-between border-b pb-4">
-        <div>
-          <h1 className="text-2xl font-bold">
-            Triage Assessment Result
-          </h1>
+    <div className="min-h-screen bg-slate-50">
+      <div className="mx-auto max-w-6xl space-y-6 px-4 py-6 sm:px-6 lg:px-8">
+        <header className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+          <div className="flex flex-col gap-5 sm:flex-row sm:items-center sm:justify-between">
+            <div>
+              <div className="mb-2 flex items-center gap-2 text-sm font-semibold text-blue-700">
+                <ShieldCheck className="h-4 w-4" />
+                Deterministic triage completed
+              </div>
 
-          <p className="text-gray-600">
-            Patient:{" "}
-            {patient.patientName ||
-              "N/A"}{" "}
-            (
-            {patient.age || "N/A"} yrs,{" "}
-            {patient.gender || "N/A"})
-          </p>
-        </div>
+              <h1 className="text-2xl font-bold text-slate-900 sm:text-3xl">
+                Triage Assessment Result
+              </h1>
 
-        <span
-          className={`px-4 py-2 rounded-lg font-bold text-lg ${getPriorityBadgeClass(
-            finalTriageResult.priority
-          )}`}
+              <p className="mt-2 text-slate-600">
+                Patient:{" "}
+                <span className="font-semibold text-slate-800">
+                  {patient.patientName ||
+                    patient.name ||
+                    "N/A"}
+                </span>{" "}
+                · {patient.age || "N/A"} years
+                · {patient.gender || "N/A"}
+              </p>
+            </div>
+
+            <div className="flex flex-col items-start sm:items-end">
+              <span className="mb-1 text-xs font-semibold uppercase tracking-wide text-slate-500">
+                Assigned priority
+              </span>
+
+              <span
+                className={`rounded-xl px-5 py-2.5 text-lg font-bold shadow-sm ${priorityStyles.badge}`}
+              >
+                {finalTriageResult.priority ||
+                  "Routine"}
+              </span>
+
+              {finalTriageResult.confidence && (
+                <span className="mt-2 text-xs text-slate-500">
+                  Rule-match strength:{" "}
+                  {
+                    finalTriageResult.confidence
+                  }
+                  %
+                </span>
+              )}
+            </div>
+          </div>
+        </header>
+
+        <section
+          className={`rounded-2xl border p-5 shadow-sm ${priorityStyles.panel}`}
         >
-          {finalTriageResult.priority ||
-            "Routine"}
-        </span>
-      </div>
+          <div className="flex items-start gap-3">
+            <AlertTriangle
+              className={`mt-0.5 h-6 w-6 shrink-0 ${priorityStyles.icon}`}
+            />
 
-      <div className="bg-slate-50 border border-slate-200 p-4 rounded-lg">
-        <h2 className="text-lg font-semibold text-slate-800 mb-2">
-          Deterministic Safety Triggers
-        </h2>
+            <div className="min-w-0 flex-1">
+              <h2
+                className={`text-lg font-bold ${priorityStyles.heading}`}
+              >
+                Deterministic Safety Result
+              </h2>
 
-        <ul className="list-disc pl-5 space-y-1 text-slate-700">
-          {Array.isArray(
-            finalTriageResult.reasons
-          ) &&
-          finalTriageResult.reasons
-            .length > 0 ? (
-            finalTriageResult.reasons.map(
-              (reason, index) => (
-                <li
-                  key={`${reason}-${index}`}
-                  className="font-medium"
-                >
-                  {reason}
-                </li>
-              )
-            )
+              <p className="mt-1 text-sm text-slate-700">
+                Priority was assigned only by
+                configured safety rules. The AI
+                summary cannot change this
+                result.
+              </p>
+
+              <ul className="mt-4 space-y-2">
+                {Array.isArray(
+                  finalTriageResult.reasons
+                ) &&
+                finalTriageResult.reasons
+                  .length > 0 ? (
+                  finalTriageResult.reasons.map(
+                    (reason, index) => (
+                      <li
+                        key={`${reason}-${index}`}
+                        className="flex items-start gap-2 text-sm font-semibold text-slate-800"
+                      >
+                        <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-slate-600" />
+                        <span>{reason}</span>
+                      </li>
+                    )
+                  )
+                ) : (
+                  <li className="text-sm text-slate-700">
+                    No configured critical,
+                    urgent, or moderate rule was
+                    triggered.
+                  </li>
+                )}
+              </ul>
+            </div>
+          </div>
+        </section>
+
+        <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+          <div className="mb-5 flex items-center gap-3">
+            <div className="rounded-xl bg-blue-100 p-2.5">
+              <ClipboardCheck className="h-5 w-5 text-blue-700" />
+            </div>
+
+            <div>
+              <h2 className="text-xl font-bold text-slate-900">
+                Triggered Safety Rules
+              </h2>
+
+              <p className="text-sm text-slate-500">
+                Explainable evidence used by the
+                deterministic engine.
+              </p>
+            </div>
+          </div>
+
+          {triggeredRules.length > 0 ? (
+            <div className="grid gap-4 md:grid-cols-2">
+              {triggeredRules.map(
+                (rule, index) => (
+                  <article
+                    key={
+                      rule.id ||
+                      `${rule.reason}-${index}`
+                    }
+                    className="rounded-xl border border-slate-200 bg-slate-50 p-4"
+                  >
+                    <div className="flex items-start justify-between gap-3">
+                      <div>
+                        <span className="inline-flex rounded-full bg-white px-2.5 py-1 text-xs font-semibold text-blue-700 ring-1 ring-inset ring-blue-200">
+                          {formatClinicalCategory(
+                            rule.clinicalCategory ||
+                              rule.category
+                          )}
+                        </span>
+
+                        <h3 className="mt-3 font-bold text-slate-900">
+                          {rule.title ||
+                            rule.id ||
+                            "Safety trigger"}
+                        </h3>
+                      </div>
+
+                      <span
+                        className={`rounded-lg px-2.5 py-1 text-xs font-bold ${getPriorityStyles(
+                          rule.priority
+                        ).badge}`}
+                      >
+                        {rule.priority}
+                      </span>
+                    </div>
+
+                    <p className="mt-3 text-sm text-slate-700">
+                      {rule.reason}
+                    </p>
+
+                    {rule.evidence
+                      ?.displayValue && (
+                      <div className="mt-4 rounded-lg border border-slate-200 bg-white p-3">
+                        <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+                          Recorded evidence
+                        </p>
+
+                        <p className="mt-1 text-sm font-semibold text-slate-800">
+                          {rule.evidence.label}:{" "}
+                          {
+                            rule.evidence
+                              .displayValue
+                          }
+                        </p>
+                      </div>
+                    )}
+
+                    {rule.recommendedAction && (
+                      <div className="mt-3 flex items-start gap-2 rounded-lg bg-blue-50 p-3 text-sm text-blue-900">
+                        <Stethoscope className="mt-0.5 h-4 w-4 shrink-0" />
+
+                        <span>
+                          {
+                            rule.recommendedAction
+                          }
+                        </span>
+                      </div>
+                    )}
+                  </article>
+                )
+              )}
+            </div>
           ) : (
-            <li>
-              No configured red-flag rule
-              was triggered.
-            </li>
+            <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50 p-5 text-sm text-slate-600">
+              No detailed rule metadata was
+              returned. Review the deterministic
+              reasons shown above.
+            </div>
           )}
-        </ul>
-      </div>
+        </section>
 
-      <div className="border rounded-lg p-5 bg-white shadow-sm space-y-4">
-        <div className="flex items-center justify-between border-b pb-2">
-          <h2 className="text-xl font-bold text-gray-900">
-            Clinical Reasoning Support
-          </h2>
+        <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+          <div className="flex flex-col gap-3 border-b border-slate-100 pb-4 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex items-center gap-3">
+              <div className="rounded-xl bg-violet-100 p-2.5">
+                <Bot className="h-5 w-5 text-violet-700" />
+              </div>
 
-          {!loading && reasoning && (
-            <span
-              className={`rounded-full px-3 py-1 text-xs font-semibold ${
-                reasoning.aiAvailable
-                  ? "bg-green-100 text-green-700"
-                  : "bg-amber-100 text-amber-700"
-              }`}
-            >
-              {reasoning.aiAvailable
-                ? "Local AI Ready"
-                : "Fallback Mode"}
-            </span>
+              <div>
+                <h2 className="text-xl font-bold text-slate-900">
+                  Clinical Assessment Summary
+                </h2>
+
+                <p className="text-sm text-slate-500">
+                  Documentation assistance based
+                  only on recorded assessment
+                  data.
+                </p>
+              </div>
+            </div>
+
+            {!loading && (
+              <span
+                className={`inline-flex w-fit items-center rounded-full border px-3 py-1 text-xs font-semibold ${documentationStatus.className}`}
+              >
+                {
+                  documentationStatus.label
+                }
+              </span>
+            )}
+          </div>
+
+          {loading ? (
+            <div className="py-10 text-center text-slate-500">
+              <div className="mx-auto mb-3 h-8 w-8 animate-spin rounded-full border-4 border-slate-200 border-t-blue-600" />
+
+              <p className="font-semibold">
+                Preparing assessment summary...
+              </p>
+
+              <p className="mt-1 text-sm">
+                Organizing recorded vital signs
+                and confirmed symptoms.
+              </p>
+            </div>
+          ) : (
+            <div className="space-y-5 pt-5">
+              {error && (
+                <div className="flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+                  <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+                  <span>{error}</span>
+                </div>
+              )}
+
+              <div className="rounded-xl border border-blue-100 bg-blue-50 p-4">
+                <div className="mb-2 flex items-center gap-2">
+                  <FileText className="h-4 w-4 text-blue-700" />
+
+                  <h3 className="font-semibold text-blue-950">
+                    Assessment summary
+                  </h3>
+                </div>
+
+                <p className="leading-relaxed text-slate-700">
+                  {clinicalSummary?.summary ||
+                    "No clinical assessment summary was returned."}
+                </p>
+              </div>
+
+              <div className="grid gap-5 md:grid-cols-2">
+                <div className="rounded-xl border border-slate-200 p-4">
+                  <div className="mb-3 flex items-center gap-2">
+                    <HeartPulse className="h-5 w-5 text-rose-600" />
+
+                    <h3 className="font-bold text-slate-900">
+                      Recorded Key Findings
+                    </h3>
+                  </div>
+
+                  <ul className="space-y-2">
+                    {clinicalSummary
+                      ?.keyFindings?.length >
+                    0 ? (
+                      clinicalSummary.keyFindings.map(
+                        (item, index) => (
+                          <li
+                            key={`${item}-${index}`}
+                            className="flex items-start gap-2 text-sm text-slate-700"
+                          >
+                            <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
+                            <span>{item}</span>
+                          </li>
+                        )
+                      )
+                    ) : (
+                      <li className="text-sm text-slate-500">
+                        No additional recorded
+                        findings were returned.
+                      </li>
+                    )}
+                  </ul>
+                </div>
+
+                <div className="rounded-xl border border-slate-200 p-4">
+                  <div className="mb-3 flex items-center gap-2">
+                    <Stethoscope className="h-5 w-5 text-blue-600" />
+
+                    <h3 className="font-bold text-slate-900">
+                      Questions for Nurse Review
+                    </h3>
+                  </div>
+
+                  <ul className="space-y-2">
+                    {clinicalSummary
+                      ?.suggestedQuestions
+                      ?.length > 0 ? (
+                      clinicalSummary.suggestedQuestions.map(
+                        (item, index) => (
+                          <li
+                            key={`${item}-${index}`}
+                            className="flex items-start gap-2 text-sm text-slate-700"
+                          >
+                            <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-blue-100 text-xs font-bold text-blue-700">
+                              {index + 1}
+                            </span>
+
+                            <span>{item}</span>
+                          </li>
+                        )
+                      )
+                    ) : (
+                      <li className="text-sm text-slate-500">
+                        Repeat abnormal vital
+                        signs and confirm symptom
+                        onset and progression.
+                      </li>
+                    )}
+                  </ul>
+                </div>
+              </div>
+            </div>
           )}
-        </div>
+        </section>
 
-        {loading ? (
-          <div className="py-8 text-center text-gray-500 animate-pulse">
-            <p className="font-medium">
-              Generating clinical reasoning
-              support...
-            </p>
+        <section className="flex items-start gap-3 rounded-2xl border border-blue-200 bg-blue-50 p-4">
+          <Info className="mt-0.5 h-5 w-5 shrink-0 text-blue-700" />
 
-            <p className="text-sm">
-              Reviewing symptoms and vital
-              signs.
+          <div>
+            <h2 className="font-bold text-blue-950">
+              Safety notice
+            </h2>
+
+            <p className="mt-1 text-sm leading-relaxed text-blue-900">
+              AI assists with documentation and
+              communication only. It does not
+              diagnose, prescribe treatment, or
+              assign triage priority. Priority is
+              determined solely by the
+              deterministic safety engine and
+              must be reviewed by a qualified
+              healthcare professional.
             </p>
           </div>
-        ) : (
-          <>
-            {error && (
-              <div className="rounded border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">
-                {error}
-              </div>
-            )}
+        </section>
 
-            <p className="text-gray-700 italic bg-blue-50 p-3 rounded border border-blue-100">
-              {reasoning?.summary ||
-                "No clinical summary was returned."}
-            </p>
-
-            <div>
-              <h3 className="font-semibold text-gray-800 mb-2">
-                Key Clinical Concerns:
-              </h3>
-
-              <ul className="list-disc pl-5 space-y-1 text-gray-700">
-                {reasoning?.keyConcerns
-                  ?.length > 0 ? (
-                  reasoning.keyConcerns.map(
-                    (item, index) => (
-                      <li
-                        key={`${item}-${index}`}
-                      >
-                        {item}
-                      </li>
-                    )
-                  )
-                ) : (
-                  <li>
-                    No additional AI concerns
-                    were returned.
-                  </li>
-                )}
-              </ul>
-            </div>
-
-            <div>
-              <h3 className="font-semibold text-gray-800 mb-2">
-                Suggested Questions for Nurse
-                Review:
-              </h3>
-
-              <ul className="list-disc pl-5 space-y-1 text-gray-700">
-                {reasoning
-                  ?.suggestedQuestions
-                  ?.length > 0 ? (
-                  reasoning.suggestedQuestions.map(
-                    (item, index) => (
-                      <li
-                        key={`${item}-${index}`}
-                      >
-                        {item}
-                      </li>
-                    )
-                  )
-                ) : (
-                  <li>
-                    Confirm symptom onset and
-                    repeat concerning vital
-                    signs.
-                  </li>
-                )}
-              </ul>
-            </div>
-          </>
-        )}
-      </div>
-
-      <div className="flex justify-end pt-4">
-        <button
-          type="button"
-          onClick={
-            handleDashboardNavigation
-          }
-          className="px-6 py-2 bg-blue-600 text-white rounded-md font-medium hover:bg-blue-700 transition"
-        >
-          Proceed to Clinical Dashboard
-        </button>
+        <div className="flex justify-end pb-6">
+          <button
+            type="button"
+            onClick={
+              handleDashboardNavigation
+            }
+            className="inline-flex items-center gap-2 rounded-xl bg-blue-600 px-6 py-3 font-semibold text-white shadow-sm transition hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2"
+          >
+            Proceed to Clinical Dashboard
+            <ArrowRight className="h-4 w-4" />
+          </button>
+        </div>
       </div>
     </div>
   );

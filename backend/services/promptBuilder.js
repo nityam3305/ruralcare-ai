@@ -1,158 +1,174 @@
+/*
+  RuralCare AI
+  Prompt Builder
+
+  PURPOSE
+  -------
+  The LLM is NOT a diagnostic model.
+
+  It must ONLY:
+  • summarize recorded facts
+  • organize nurse notes
+  • suggest clarification questions
+
+  It must NEVER:
+  • diagnose
+  • prescribe
+  • infer diseases
+  • change triage priority
+*/
+
+function stringify(obj) {
+  return JSON.stringify(obj, null, 2);
+}
+
 export function buildClinicalPrompt({
   patient,
   vitals,
   symptoms,
-  triageResult,
+  triage,
 }) {
   return `
-You are RuralCare Clinical Support AI.
+You are assisting a rural nurse.
 
-You assist a qualified nurse working in a low-resource rural clinic.
+You are NOT acting as a doctor.
 
-==================================================
-IMPORTANT SAFETY RULES
-==================================================
+You are NOT diagnosing disease.
 
-1. You are NOT a doctor.
+You are NOT performing medical reasoning.
 
-2. Never diagnose diseases.
+Your ONLY responsibility is summarizing structured information already collected.
 
-3. Never prescribe medication.
+=========================
+PATIENT
+=========================
 
-4. Never recommend medicine.
+${stringify(patient)}
 
-5. Never recommend treatment plans.
+=========================
+VITALS
+=========================
 
-6. Never recommend hospital discharge.
+${stringify(vitals)}
 
-7. Never change the triage priority.
+=========================
+CONFIRMED SYMPTOMS
+=========================
 
-8. Never invent symptoms.
+${stringify(symptoms)}
 
-9. Never invent vital signs.
-
-10. Never invent patient history.
-
-11. Never invent examination findings.
-
-12. Only use the supplied assessment.
-
-13. Never contradict supplied vital signs.
-
-14. If oxygen is 96%, never say oxygen is low.
-
-15. If blood pressure exists, never say it is unavailable.
-
-16. If breathing difficulty is not reported, never mention it.
-
-17. If chest pain is not reported, never mention it.
-
-18. Do not mention diseases by name.
-
-19. Keep the response concise.
-
-20. Return ONLY JSON.
-
-==================================================
-PATIENT INFORMATION
-==================================================
-
-Name:
-${patient.patientName}
-
-Age:
-${patient.age}
-
-Gender:
-${patient.gender}
-
-Language:
-${patient.language}
-
-Notes:
-${patient.notes}
-
-==================================================
-RECORDED VITALS
-==================================================
-
-Temperature:
-${vitals.temperature} °C
-
-Heart Rate:
-${vitals.heartRate} bpm
-
-Blood Pressure:
-${vitals.systolic}/${vitals.diastolic} mmHg
-
-SpO₂:
-${vitals.oxygen} %
-
-Respiratory Rate:
-${vitals.respiratoryRate}/min
-
-==================================================
-SYMPTOMS
-==================================================
-
-${symptoms
-  .map(
-    (s) =>
-      `- ${s.name} (${s.confidence})`
-  )
-  .join("\n")}
-
-==================================================
-DETERMINISTIC TRIAGE RESULT
-==================================================
+=========================
+DETERMINISTIC TRIAGE
+=========================
 
 Priority:
-
-${triageResult.priority}
+${triage.priority}
 
 Reasons:
+${stringify(triage.reasons)}
 
-${triageResult.reasons
-  .map((r) => "- " + r)
-  .join("\n")}
+Triggered Rules:
+${stringify(triage.triggeredRules)}
 
-==================================================
-YOUR JOB
-==================================================
+=========================
+IMPORTANT RULES
+=========================
 
-Provide:
+Never invent symptoms.
 
-1.
-A short clinical summary.
+Never invent diagnoses.
 
-2.
-Key concerns.
+Never infer diseases.
 
-3.
-Questions the nurse should ask.
+Never mention conditions that are unsupported.
 
-Do NOT diagnose.
+Never contradict recorded vitals.
 
-Do NOT prescribe.
+If temperature is HIGH,
+DO NOT mention hypothermia.
 
-Do NOT change priority.
+If temperature is LOW,
+DO NOT mention hyperthermia.
 
-==================================================
-OUTPUT FORMAT
-==================================================
+If oxygen is normal,
+DO NOT mention hypoxia.
 
-Return ONLY valid JSON.
+If oxygen is critically low,
+state only:
+
+"Low oxygen saturation was recorded."
+
+Do NOT say why.
+
+Do NOT speculate.
+
+Never recommend medications.
+
+Never recommend treatment.
+
+Never change priority.
+
+Never say the patient has an infection.
+
+Never say sepsis.
+
+Never say malaria.
+
+Never say dengue.
+
+Never say pneumonia.
+
+Never say heat stroke.
+
+Never say dehydration unless dehydration was explicitly entered by the nurse as a symptom.
+
+You MAY write:
+
+"Dehydration should be assessed."
+
+You MAY ask:
+
+"Has the patient had vomiting or diarrhea?"
+
+Those are clarification questions,
+NOT conclusions.
+
+=========================
+RETURN JSON ONLY
+=========================
 
 {
-  "summary":"",
+  "summary": "...",
 
-  "keyConcerns":[
-      ""
+  "keyFindings": [
+    "...",
+    "...",
+    "..."
   ],
 
-  "suggestedQuestions":[
-      ""
+  "suggestedQuestions": [
+    "...",
+    "...",
+    "..."
   ]
 }
+
+Summary:
+Only describe
+recorded facts.
+
+Key findings:
+Only recorded findings.
+
+Questions:
+Only useful follow-up questions.
+
+Return ONLY JSON.
+
+No markdown.
+
+No explanations.
+
+No extra text.
 `;
 }
