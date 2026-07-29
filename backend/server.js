@@ -9,13 +9,14 @@ import {
   SERVER_CONFIG,
 } from "./config/constants.js";
 
+import assessmentRouter from "./routes/assessments.js";
 import clinicalRouter from "./routes/clinical.js";
+import conversationRouter from "./routes/conversation.js";
+import doctorReviewRouter from "./routes/doctorReview.js";
 import healthRouter from "./routes/health.js";
 import ollamaRouter from "./routes/ollama.js";
-import assessmentRouter from "./routes/assessments.js";
-import statisticsRouter from "./routes/statistics.js";
-import doctorReviewRouter from "./routes/doctorReview.js";
 import queueRouter from "./routes/queue.js";
+import statisticsRouter from "./routes/statistics.js";
 
 import {
   errorHandler,
@@ -28,7 +29,9 @@ import {
 
 const app = express();
 
-app.disable("x-powered-by");
+app.disable(
+  "x-powered-by"
+);
 
 app.use(
   cors({
@@ -59,54 +62,69 @@ app.use(
 
 app.use(
   express.json({
-    limit: "1mb",
+    limit: "2mb",
   })
 );
 
-app.use(requestContext);
+app.use(
+  requestContext
+);
 
-app.get("/", (req, res) => {
-  return res
-    .status(200)
-    .json({
-      success: true,
+app.get(
+  "/",
+  (req, res) => {
+    return res
+      .status(200)
+      .json({
+        success: true,
 
-      requestId:
-        req.context?.requestId ||
-        null,
+        requestId:
+          req.context
+            ?.requestId ||
+          null,
 
-      application: {
-        name: APP_CONFIG.name,
-        version: APP_CONFIG.version,
-      },
+        application: {
+          name:
+            APP_CONFIG.name,
 
-      message:
-        "Rural Care AI backend is running.",
+          version:
+            APP_CONFIG.version,
+        },
 
-      endpoints: {
-        health:
-          "/api/health",
+        message:
+          "Rural Care AI backend is running.",
 
-        ollamaStatus:
-          "/api/ollama",
+        endpoints: {
+          health:
+            "/api/health",
 
-        ollamaTest:
-          "/api/ollama/test",
+          ollamaStatus:
+            "/api/ollama",
 
-        clinicalReasoning:
-          "/api/clinical-reasoning",
+          ollamaTest:
+            "/api/ollama/test",
 
-        doctorReview:
-          "/api/doctor-review",
+          conversation:
+            "/api/conversation/turn",
 
-        assessments:
-          "/api/assessments",
+          clinicalReasoning:
+            "/api/clinical-reasoning",
 
-        statistics:
-          "/api/statistics",
-      },
-    });
-});
+          doctorReview:
+            "/api/doctor-review",
+
+          queue:
+            "/api/queue",
+
+          assessments:
+            "/api/assessments",
+
+          statistics:
+            "/api/statistics",
+        },
+      });
+  }
+);
 
 app.use(
   "/api/health",
@@ -116,6 +134,11 @@ app.use(
 app.use(
   "/api/ollama",
   ollamaRouter
+);
+
+app.use(
+  "/api/conversation",
+  conversationRouter
 );
 
 app.use(
@@ -129,6 +152,11 @@ app.use(
 );
 
 app.use(
+  "/api/queue",
+  queueRouter
+);
+
+app.use(
   "/api/assessments",
   assessmentRouter
 );
@@ -138,8 +166,13 @@ app.use(
   statisticsRouter
 );
 
-app.use(notFoundHandler);
-app.use(errorHandler);
+app.use(
+  notFoundHandler
+);
+
+app.use(
+  errorHandler
+);
 
 app.listen(
   SERVER_CONFIG.port,
@@ -158,11 +191,27 @@ app.listen(
     );
 
     console.log(
+      `Conversation: http://localhost:${SERVER_CONFIG.port}/api/conversation/turn`
+    );
+
+    console.log(
+      `Clinical reasoning: http://localhost:${SERVER_CONFIG.port}/api/clinical-reasoning`
+    );
+
+    console.log(
       `Doctor review: http://localhost:${SERVER_CONFIG.port}/api/doctor-review`
     );
 
     console.log(
+      `Queue: http://localhost:${SERVER_CONFIG.port}/api/queue`
+    );
+
+    console.log(
       `Assessments: http://localhost:${SERVER_CONFIG.port}/api/assessments`
+    );
+
+    console.log(
+      `Statistics: http://localhost:${SERVER_CONFIG.port}/api/statistics`
     );
   }
 );
