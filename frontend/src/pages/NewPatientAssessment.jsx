@@ -5,70 +5,214 @@ import {
   UserRound,
   Users,
 } from "lucide-react";
-import { useNavigate } from "react-router-dom";
-import { useState } from "react";
 
-const languages = [
+import {
+  useEffect,
+  useState,
+} from "react";
+
+import {
+  useLocation,
+  useNavigate,
+} from "react-router-dom";
+
+const LANGUAGES = [
   "Gujarati",
   "Hindi",
   "English",
   "Marathi",
   "Bengali",
   "Tamil",
+  "Telugu",
+  "Kannada",
 ];
 
-function NewPatientAssessment() {
+const GENDERS = [
+  "Male",
+  "Female",
+  "Other",
+  "Prefer not to say",
+];
+
+function readSavedPatient() {
+  try {
+    return JSON.parse(
+      sessionStorage.getItem(
+        "currentPatient"
+      ) || "null"
+    );
+  } catch {
+    return null;
+  }
+}
+
+export default function NewPatientAssessment() {
   const navigate = useNavigate();
+  const location = useLocation();
 
-  const [form, setForm] = useState({
-    patientName: "",
-    age: "",
-    gender: "",
-    language: "Gujarati",
-    notes: "",
-  });
+  const [form, setForm] =
+    useState({
+      patientName: "",
+      age: "",
+      gender: "",
+      language: "Gujarati",
+      notes: "",
+    });
 
-  const handleChange = (field, value) => {
+  const [errors, setErrors] =
+    useState({});
+
+  useEffect(() => {
+    const existingPatient =
+      location.state?.patient ||
+      readSavedPatient();
+
+    if (existingPatient) {
+      setForm({
+        patientName:
+          existingPatient.patientName ||
+          "",
+
+        age:
+          existingPatient.age ??
+          "",
+
+        gender:
+          existingPatient.gender ||
+          "",
+
+        language:
+          existingPatient.language ||
+          "Gujarati",
+
+        notes:
+          existingPatient.notes ||
+          "",
+      });
+    }
+  }, [location.state]);
+
+  function updateField(
+    field,
+    value
+  ) {
     setForm((previous) => ({
       ...previous,
       [field]: value,
     }));
-  };
 
-  const continueToVitals = () => {
-    navigate("/vitals", {
-      state: {
-        patient: form,
-      },
-    });
-  };
+    setErrors((previous) => ({
+      ...previous,
+      [field]: "",
+    }));
+  }
+
+  function validate() {
+    const nextErrors = {};
+
+    const name =
+      form.patientName.trim();
+
+    const age = Number(form.age);
+
+    if (!name) {
+      nextErrors.patientName =
+        "Patient name is required.";
+    }
+
+    if (
+      form.age === "" ||
+      !Number.isFinite(age) ||
+      age < 0 ||
+      age > 120
+    ) {
+      nextErrors.age =
+        "Enter an age between 0 and 120.";
+    }
+
+    if (!form.gender) {
+      nextErrors.gender =
+        "Gender is required.";
+    }
+
+    if (!form.language) {
+      nextErrors.language =
+        "Patient language is required.";
+    }
+
+    setErrors(nextErrors);
+
+    return (
+      Object.keys(nextErrors)
+        .length === 0
+    );
+  }
+
+  function beginAssessment() {
+    if (!validate()) {
+      return;
+    }
+
+    const patient = {
+      patientName:
+        form.patientName.trim(),
+
+      age: Number(form.age),
+
+      gender: form.gender,
+
+      language: form.language,
+
+      notes:
+        form.notes.trim(),
+    };
+
+    sessionStorage.setItem(
+      "currentPatient",
+      JSON.stringify(patient)
+    );
+
+    sessionStorage.removeItem(
+      "currentAssessmentDraft"
+    );
+
+    navigate(
+      "/clinical-assessment",
+      {
+        state: {
+          patient,
+        },
+      }
+    );
+  }
 
   return (
-    <div className="min-h-screen bg-slate-50 px-6 py-10">
-      <div className="mx-auto max-w-5xl rounded-3xl bg-white p-8 shadow-sm">
-        {/* Header */}
-        <div className="mb-8 flex items-center gap-4">
+    <main className="min-h-screen bg-slate-50 px-4 py-8 sm:px-6">
+      <div className="mx-auto max-w-5xl rounded-3xl border border-slate-200 bg-white p-6 shadow-sm sm:p-8">
+        <header className="mb-8 flex items-center gap-4">
           <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-blue-600">
             <Users className="h-7 w-7 text-white" />
           </div>
 
           <div>
+            <p className="text-sm font-semibold uppercase tracking-wide text-blue-600">
+              Step 1 of 4
+            </p>
+
             <h1 className="text-3xl font-bold text-slate-900">
               New Patient Assessment
             </h1>
 
             <p className="mt-1 text-slate-600">
-              Enter basic patient details before recording vitals.
+              Register the patient before beginning the combined clinical assessment.
             </p>
           </div>
-        </div>
+        </header>
 
         <div className="grid gap-8 lg:grid-cols-[1.1fr_0.9fr]">
-          {/* Form */}
-          <div className="space-y-5">
-            {/* Patient Name */}
+          <section className="space-y-5">
             <div>
-              <label className="mb-2 block text-sm font-medium text-slate-700">
+              <label className="mb-2 block text-sm font-semibold text-slate-700">
                 Patient Name
               </label>
 
@@ -77,55 +221,99 @@ function NewPatientAssessment() {
 
                 <input
                   type="text"
-                  value={form.patientName}
-                  onChange={(e) =>
-                    handleChange("patientName", e.target.value)
+                  value={
+                    form.patientName
+                  }
+                  onChange={(event) =>
+                    updateField(
+                      "patientName",
+                      event.target.value
+                    )
                   }
                   placeholder="Enter patient name"
-                  className="w-full rounded-xl border border-slate-300 px-12 py-3 outline-none transition focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
+                  className="w-full rounded-xl border border-slate-300 py-3 pl-12 pr-4 outline-none transition focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
                 />
               </div>
+
+              {errors.patientName && (
+                <p className="mt-1 text-sm text-red-600">
+                  {
+                    errors.patientName
+                  }
+                </p>
+              )}
             </div>
 
-            {/* Age + Gender */}
             <div className="grid gap-4 sm:grid-cols-2">
               <div>
-                <label className="mb-2 block text-sm font-medium text-slate-700">
+                <label className="mb-2 block text-sm font-semibold text-slate-700">
                   Age
                 </label>
 
                 <input
                   type="number"
+                  min="0"
+                  max="120"
                   value={form.age}
-                  onChange={(e) =>
-                    handleChange("age", e.target.value)
+                  onChange={(event) =>
+                    updateField(
+                      "age",
+                      event.target.value
+                    )
                   }
                   placeholder="Age"
                   className="w-full rounded-xl border border-slate-300 px-4 py-3 outline-none transition focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
                 />
+
+                {errors.age && (
+                  <p className="mt-1 text-sm text-red-600">
+                    {errors.age}
+                  </p>
+                )}
               </div>
 
               <div>
-                <label className="mb-2 block text-sm font-medium text-slate-700">
+                <label className="mb-2 block text-sm font-semibold text-slate-700">
                   Gender
                 </label>
 
-                <input
-                  type="text"
+                <select
                   value={form.gender}
-                  onChange={(e) =>
-                    handleChange("gender", e.target.value)
+                  onChange={(event) =>
+                    updateField(
+                      "gender",
+                      event.target.value
+                    )
                   }
-                  placeholder="Optional"
-                  className="w-full rounded-xl border border-slate-300 px-4 py-3 outline-none transition focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
-                />
+                  className="w-full rounded-xl border border-slate-300 bg-white px-4 py-3 outline-none transition focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
+                >
+                  <option value="">
+                    Select gender
+                  </option>
+
+                  {GENDERS.map(
+                    (gender) => (
+                      <option
+                        key={gender}
+                        value={gender}
+                      >
+                        {gender}
+                      </option>
+                    )
+                  )}
+                </select>
+
+                {errors.gender && (
+                  <p className="mt-1 text-sm text-red-600">
+                    {errors.gender}
+                  </p>
+                )}
               </div>
             </div>
 
-            {/* Language */}
             <div>
-              <label className="mb-2 block text-sm font-medium text-slate-700">
-                Patient Language
+              <label className="mb-2 block text-sm font-semibold text-slate-700">
+                Preferred Language
               </label>
 
               <div className="relative">
@@ -133,163 +321,161 @@ function NewPatientAssessment() {
 
                 <select
                   value={form.language}
-                  onChange={(e) =>
-                    handleChange("language", e.target.value)
+                  onChange={(event) =>
+                    updateField(
+                      "language",
+                      event.target.value
+                    )
                   }
-                  className="w-full rounded-xl border border-slate-300 bg-white px-12 py-3 outline-none transition focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
+                  className="w-full rounded-xl border border-slate-300 bg-white py-3 pl-12 pr-4 outline-none transition focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
                 >
-                  {languages.map((language) => (
-                    <option key={language} value={language}>
-                      {language}
-                    </option>
-                  ))}
+                  {LANGUAGES.map(
+                    (language) => (
+                      <option
+                        key={language}
+                        value={language}
+                      >
+                        {language}
+                      </option>
+                    )
+                  )}
                 </select>
               </div>
+
+              {errors.language && (
+                <p className="mt-1 text-sm text-red-600">
+                  {errors.language}
+                </p>
+              )}
             </div>
 
-            {/* Notes */}
             <div>
-              <label className="mb-2 block text-sm font-medium text-slate-700">
-                Chief Complaint / Initial Notes
+              <label className="mb-2 block text-sm font-semibold text-slate-700">
+                Initial Complaint or Notes
               </label>
 
               <div className="relative">
                 <FileText className="pointer-events-none absolute left-4 top-4 h-5 w-5 text-slate-400" />
 
                 <textarea
-                  rows="5"
+                  rows={5}
                   value={form.notes}
-                  onChange={(e) =>
-                    handleChange("notes", e.target.value)
+                  onChange={(event) =>
+                    updateField(
+                      "notes",
+                      event.target.value
+                    )
                   }
-                  placeholder="Example: Fever for 2 days, weakness, breathing difficulty..."
-                  className="w-full rounded-xl border border-slate-300 px-12 py-3 outline-none transition focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
+                  placeholder="Optional initial complaint or observations..."
+                  className="w-full rounded-xl border border-slate-300 py-3 pl-12 pr-4 outline-none transition focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
                 />
               </div>
             </div>
 
-            {/* Buttons */}
             <div className="flex flex-col gap-3 sm:flex-row">
               <button
-                onClick={() => navigate("/dashboard")}
+                type="button"
+                onClick={() =>
+                  navigate(
+                    "/dashboard"
+                  )
+                }
                 className="rounded-xl border border-slate-300 bg-white px-6 py-3.5 font-semibold text-slate-700 transition hover:bg-slate-50"
               >
                 Back to Dashboard
               </button>
 
               <button
-                onClick={continueToVitals}
-                className="flex items-center justify-center gap-2 rounded-xl bg-blue-600 px-6 py-3.5 font-semibold text-white transition hover:bg-blue-700"
+                type="button"
+                onClick={
+                  beginAssessment
+                }
+                className="flex flex-1 items-center justify-center gap-2 rounded-xl bg-blue-600 px-6 py-3.5 font-semibold text-white transition hover:bg-blue-700"
               >
-                Continue to Patient Vitals
+                Begin Clinical Assessment
 
                 <ArrowRight className="h-5 w-5" />
               </button>
             </div>
-          </div>
+          </section>
 
-          {/* Preview */}
-          <div className="rounded-3xl border border-slate-200 bg-slate-50 p-6">
+          <aside className="rounded-3xl border border-slate-200 bg-slate-50 p-6">
             <h2 className="text-xl font-bold text-slate-900">
-              Assessment Preview
+              Unified Clinical Workflow
             </h2>
 
             <p className="mt-2 text-sm leading-6 text-slate-600">
-              Patient details will be carried through the assessment.
-              You will record the patient's vitals first, followed by
-              the symptom conversation.
+              The nurse records vital signs while conducting the multilingual symptom conversation from one workspace.
             </p>
 
-            {/* Flow */}
             <div className="mt-6 space-y-3">
-              <div className="rounded-2xl border border-blue-200 bg-blue-50 p-4">
-                <p className="text-xs font-semibold uppercase tracking-wide text-blue-600">
-                  Step 1
-                </p>
+              {[
+                {
+                  number: "1",
+                  title:
+                    "Patient Registration",
+                  description:
+                    "Record identity, language, and initial notes.",
+                },
 
-                <p className="mt-1 font-semibold text-blue-900">
-                  Patient Details
-                </p>
-              </div>
+                {
+                  number: "2",
+                  title:
+                    "Clinical Assessment",
+                  description:
+                    "Capture vitals, voice responses, translations, and symptoms.",
+                },
 
-              <div className="flex justify-center text-slate-400">
-                ↓
-              </div>
+                {
+                  number: "3",
+                  title:
+                    "Nurse Verification",
+                  description:
+                    "Confirm all measurements and AI-extracted symptoms.",
+                },
 
-              <div className="rounded-2xl border border-blue-200 bg-white p-4 shadow-sm">
-                <p className="text-xs font-semibold uppercase tracking-wide text-blue-600">
-                  Step 2
-                </p>
+                {
+                  number: "4",
+                  title:
+                    "Triage Review",
+                  description:
+                    "Rules prioritize the patient while local AI provides support.",
+                },
+              ].map((step) => (
+                <article
+                  key={step.number}
+                  className="rounded-2xl border border-slate-200 bg-white p-4"
+                >
+                  <div className="flex gap-3">
+                    <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-blue-100 font-bold text-blue-700">
+                      {step.number}
+                    </div>
 
-                <p className="mt-1 font-semibold text-slate-900">
-                  Patient Vitals
-                </p>
-              </div>
+                    <div>
+                      <p className="font-semibold text-slate-900">
+                        {step.title}
+                      </p>
 
-              <div className="flex justify-center text-slate-400">
-                ↓
-              </div>
-
-              <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-                <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">
-                  Step 3
-                </p>
-
-                <p className="mt-1 font-semibold text-slate-900">
-                  Symptom Conversation
-                </p>
-              </div>
+                      <p className="mt-1 text-sm leading-5 text-slate-500">
+                        {
+                          step.description
+                        }
+                      </p>
+                    </div>
+                  </div>
+                </article>
+              ))}
             </div>
 
-            {/* Patient Preview */}
-            <div className="mt-6 space-y-4">
-              <div className="rounded-2xl bg-white p-4 shadow-sm">
-                <p className="text-xs font-medium uppercase tracking-wide text-slate-500">
-                  Patient
-                </p>
-
-                <p className="mt-1 text-lg font-semibold text-slate-900">
-                  {form.patientName || "Patient name not entered"}
-                </p>
-              </div>
-
-              <div className="grid gap-4 sm:grid-cols-2">
-                <div className="rounded-2xl bg-white p-4 shadow-sm">
-                  <p className="text-xs font-medium uppercase tracking-wide text-slate-500">
-                    Age
-                  </p>
-
-                  <p className="mt-1 text-lg font-semibold text-slate-900">
-                    {form.age || "-"}
-                  </p>
-                </div>
-
-                <div className="rounded-2xl bg-white p-4 shadow-sm">
-                  <p className="text-xs font-medium uppercase tracking-wide text-slate-500">
-                    Language
-                  </p>
-
-                  <p className="mt-1 text-lg font-semibold text-slate-900">
-                    {form.language}
-                  </p>
-                </div>
-              </div>
-
-              <div className="rounded-2xl bg-white p-4 shadow-sm">
-                <p className="text-xs font-medium uppercase tracking-wide text-slate-500">
-                  Initial Notes
-                </p>
-
-                <p className="mt-1 text-sm leading-6 text-slate-700">
-                  {form.notes || "No symptoms added yet."}
-                </p>
-              </div>
+            <div className="mt-6 rounded-2xl border border-blue-100 bg-blue-50 p-4 text-sm leading-6 text-blue-900">
+              <strong>
+                Safety principle:
+              </strong>{" "}
+              The local AI cannot assign or override the deterministic triage priority.
             </div>
-          </div>
+          </aside>
         </div>
       </div>
-    </div>
+    </main>
   );
 }
-
-export default NewPatientAssessment;
