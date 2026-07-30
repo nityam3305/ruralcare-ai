@@ -14,14 +14,11 @@ import {
   roundDuration,
 } from "../utils/timer.js";
 
-const router =
-  express.Router();
+const router = express.Router();
 
-const MAX_MESSAGE_LENGTH =
-  2000;
-
-const MAX_HISTORY_LENGTH =
-  30;
+const MAX_MESSAGE_LENGTH = 2000;
+const MAX_HISTORY_LENGTH = 30;
+const MAX_EXISTING_SYMPTOMS = 30;
 
 function cleanString(value) {
   return typeof value === "string"
@@ -29,38 +26,36 @@ function cleanString(value) {
     : "";
 }
 
+function isObject(value) {
+  return (
+    value !== null &&
+    typeof value === "object" &&
+    !Array.isArray(value)
+  );
+}
+
 function validateRequest(body) {
   const errors = [];
 
-  if (
-    !body ||
-    typeof body !== "object" ||
-    Array.isArray(body)
-  ) {
+  if (!isObject(body)) {
     return {
       valid: false,
-
       errors: [
         "Request body must be a JSON object.",
       ],
     };
   }
 
-  if (
-    !body.patient ||
-    typeof body.patient !==
-      "object" ||
-    Array.isArray(body.patient)
-  ) {
+  if (!isObject(body.patient)) {
     errors.push(
       "Patient information is required."
     );
   }
 
-  const language =
-    cleanString(
-      body.patient?.language
-    );
+  const language = cleanString(
+    body.patient?.language ??
+      body.language
+  );
 
   if (!language) {
     errors.push(
@@ -83,6 +78,15 @@ function validateRequest(body) {
   ) {
     errors.push(
       `Patient message must not exceed ${MAX_MESSAGE_LENGTH} characters.`
+    );
+  }
+
+  if (
+    body.vitals !== undefined &&
+    !isObject(body.vitals)
+  ) {
+    errors.push(
+      "Patient vitals must be a JSON object."
     );
   }
 
@@ -122,6 +126,18 @@ function validateRequest(body) {
     );
   }
 
+  if (
+    Array.isArray(
+      body.existingSymptoms
+    ) &&
+    body.existingSymptoms.length >
+      MAX_EXISTING_SYMPTOMS
+  ) {
+    errors.push(
+      `Existing symptoms must not exceed ${MAX_EXISTING_SYMPTOMS} entries.`
+    );
+  }
+
   return {
     valid:
       errors.length === 0,
@@ -135,8 +151,9 @@ function validateRequest(body) {
 
   Processes one patient message and returns:
   - English translation
-  - next question
   - extracted symptoms
+  - deterministic red flags
+  - next question
   - completion status
 */
 router.post(
@@ -144,6 +161,10 @@ router.post(
   async (req, res, next) => {
     const timer =
       createTimer();
+
+    const requestId =
+      req.context?.requestId ||
+      null;
 
     const validation =
       validateRequest(
@@ -156,10 +177,7 @@ router.post(
         .json({
           success: false,
 
-          requestId:
-            req.context
-              ?.requestId ||
-            null,
+          requestId,
 
           error:
             "Invalid conversation request.",
@@ -173,12 +191,34 @@ router.post(
     }
 
     const input = {
-      patient:
-        req.body.patient,
+      patient: {
+        ...req.body.patient,
+
+        language:
+          cleanString(
+            req.body.patient
+              ?.language ??
+              req.body.language
+          ),
+      },
+
+      vitals:
+        isObject(
+          req.body.vitals
+        )
+          ? req.body.vitals
+          : {},
 
       patientMessage:
         cleanString(
           req.body.patientMessage
+        ),
+
+      language:
+        cleanString(
+          req.body.patient
+            ?.language ??
+            req.body.language
         ),
 
       conversation:
@@ -207,14 +247,14 @@ router.post(
         .json({
           success: true,
 
-          requestId:
-            req.context
-              ?.requestId ||
-            null,
+          requestId,
 
           aiAvailable: true,
 
-          provider: "ollama",
+          provider:
+            result.metadata
+              ?.source ||
+            "ollama",
 
           ...result,
 
@@ -228,43 +268,53 @@ router.post(
         });
     } catch (error) {
       console.error(
-        `[${req.context?.requestId || "no-request-id"}] Conversation AI unavailable:`,
-        error.message
+        `[${requestId || "no-request-id"}] Conversation AI unavailable:`,
+        error
       );
 
-      const fallback =
-        createConversationFallback(
-          input
+      try {
+        const fallback =
+          createConversationFallback(
+            input
+          );
+
+        return res
+          .status(200)
+          .json({
+            success: true,
+
+            requestId,
+
+            aiAvailable: false,
+
+            provider:
+              "deterministic-fallback",
+
+            ...fallback,
+
+            warning:
+              "Local AI conversation is unavailable. The nurse can continue with manual text entry and symptom recording.",
+
+            processingTimeMs:
+              roundDuration(
+                timer.elapsedMs()
+              ),
+
+            safetyNotice:
+              SAFETY_NOTICE,
+          });
+      } catch (
+        fallbackError
+      ) {
+        console.error(
+          `[${requestId || "no-request-id"}] Conversation fallback failed:`,
+          fallbackError
         );
 
-      return res
-        .status(200)
-        .json({
-          success: true,
-
-          requestId:
-            req.context
-              ?.requestId ||
-            null,
-
-          aiAvailable: false,
-
-          provider:
-            "deterministic-fallback",
-
-          ...fallback,
-
-          warning:
-            "Local AI conversation is unavailable. The nurse can continue with manual text entry and symptom recording.",
-
-          processingTimeMs:
-            roundDuration(
-              timer.elapsedMs()
-            ),
-
-          safetyNotice:
-            SAFETY_NOTICE,
-        });
+        return next(
+          fallbackError
+        );
+      }
     }
   }
 );

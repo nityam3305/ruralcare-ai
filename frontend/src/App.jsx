@@ -14,6 +14,7 @@ import NewPatientAssessment from "./pages/NewPatientAssessment";
 import ClinicalAssessment from "./pages/ClinicalAssessment";
 import NurseVerification from "./pages/NurseVerification";
 import TriageResult from "./pages/TriageResult";
+import SymptomChat from "./pages/SymptomChat";
 
 function App() {
   return (
@@ -69,6 +70,14 @@ function App() {
           element={<TriageResult />}
         />
       </Route>
+
+      <Route 
+          path="/symptom-chat" 
+          element={<SymptomChat />} />
+
+      <Route
+          path="/nurse-verification"
+          element={<NurseVerification />} />
 
       <Route
         path="*"
