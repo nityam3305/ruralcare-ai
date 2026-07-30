@@ -6,15 +6,11 @@ import {
   ArrowRight,
   Bot,
   CheckCircle2,
-  Loader2,
   MessageCircle,
   Send,
   ShieldCheck,
   User,
 } from "lucide-react";
-
-const API_BASE_URL =
-  import.meta.env.VITE_API_BASE_URL || "http://localhost:5000";
 
 function createMessage({
   role,
@@ -40,7 +36,7 @@ function getPatientFromState(state) {
       name: "",
       age: "",
       gender: "",
-      language: "English",
+      language: "Gujarati",
       notes: "",
     }
   );
@@ -68,90 +64,6 @@ function formatLabel(value) {
     .replace(/([a-z])([A-Z])/g, "$1 $2")
     .replace(/[_-]/g, " ")
     .replace(/\b\w/g, (character) => character.toUpperCase());
-}
-
-function buildConversationForBackend(messages) {
-  return messages.map((message) => ({
-    role: message.role,
-    content: message.content,
-    questionKey: message.questionKey || null,
-    questionType: message.questionType || null,
-    timestamp: message.timestamp,
-  }));
-}
-
-async function sendConversationTurn({
-  patient,
-  vitals,
-  patientMessage,
-  conversation,
-  existingSymptoms,
-  language,
-}) {
-  const controller = new AbortController();
-
-  const timeoutId = window.setTimeout(() => {
-    controller.abort();
-  }, 130000);
-
-  try {
-    const response = await fetch(
-      `${API_BASE_URL}/api/conversation/turn`,
-      {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          patient,
-          vitals,
-          patientMessage,
-          conversation,
-          existingSymptoms,
-          language,
-        }),
-        signal: controller.signal,
-      }
-    );
-
-    const responseText = await response.text();
-
-    let data;
-
-    try {
-      data = responseText ? JSON.parse(responseText) : {};
-    } catch {
-      throw new Error(
-        "The backend returned an invalid response. Check the backend terminal."
-      );
-    }
-
-    if (!response.ok) {
-      throw new Error(
-        data?.message ||
-          data?.error ||
-          `Conversation request failed with status ${response.status}.`
-      );
-    }
-
-    return data;
-  } catch (error) {
-    if (error.name === "AbortError") {
-      throw new Error(
-        "The local AI took too long to respond. Please try again."
-      );
-    }
-
-    if (error instanceof TypeError) {
-      throw new Error(
-        "Unable to connect to the backend. Make sure it is running on port 5000."
-      );
-    }
-
-    throw error;
-  } finally {
-    window.clearTimeout(timeoutId);
-  }
 }
 
 function SymptomCard({ symptom }) {
@@ -226,6 +138,145 @@ function SymptomCard({ symptom }) {
   );
 }
 
+const DEMO_STEPS = [
+  {
+    assistantMessage:
+      "તમારો તાવ કેટલા દિવસથી છે?",
+    symptoms: [
+      {
+        id: "fever",
+        name: "Fever",
+        present: true,
+        duration: null,
+        severity: null,
+        confidence: 0.98,
+        attributes: {},
+      },
+    ],
+    answeredInformation: [
+      {
+        symptomId: "fever",
+        field: "present",
+        value: true,
+      },
+    ],
+    complete: false,
+  },
+
+  {
+    assistantMessage:
+      "તમારો તાવ કેટલો ગંભીર છે? હળવો, મધ્યમ કે ગંભીર?",
+    symptoms: [
+      {
+        id: "fever",
+        name: "Fever",
+        present: true,
+        duration: "3 days",
+        severity: null,
+        confidence: 0.98,
+        attributes: {},
+      },
+    ],
+    answeredInformation: [
+      {
+        symptomId: "fever",
+        field: "present",
+        value: true,
+      },
+      {
+        symptomId: "fever",
+        field: "duration",
+        value: "3 days",
+      },
+    ],
+    complete: false,
+  },
+
+  {
+    assistantMessage:
+      "શું તમને શ્વાસ લેવામાં તકલીફ થાય છે?",
+    symptoms: [
+      {
+        id: "fever",
+        name: "Fever",
+        present: true,
+        duration: "3 days",
+        severity: "Severe",
+        confidence: 0.98,
+        attributes: {},
+      },
+    ],
+    answeredInformation: [
+      {
+        symptomId: "fever",
+        field: "present",
+        value: true,
+      },
+      {
+        symptomId: "fever",
+        field: "duration",
+        value: "3 days",
+      },
+      {
+        symptomId: "fever",
+        field: "severity",
+        value: "Severe",
+      },
+    ],
+    complete: false,
+  },
+
+  {
+    assistantMessage:
+      "આભાર. જરૂરી માહિતી એકત્રિત થઈ ગઈ છે. હવે નર્સ તમારી તપાસ કરશે.",
+    symptoms: [
+      {
+        id: "fever",
+        name: "Fever",
+        present: true,
+        duration: "3 days",
+        severity: "Severe",
+        confidence: 0.98,
+        attributes: {},
+      },
+      {
+        id: "breathing_difficulty",
+        name: "Breathing Difficulty",
+        present: true,
+        duration: "Current",
+        severity: "Present",
+        confidence: 0.97,
+        attributes: {
+          requiresReview: true,
+        },
+      },
+    ],
+    answeredInformation: [
+      {
+        symptomId: "fever",
+        field: "present",
+        value: true,
+      },
+      {
+        symptomId: "fever",
+        field: "duration",
+        value: "3 days",
+      },
+      {
+        symptomId: "fever",
+        field: "severity",
+        value: "Severe",
+      },
+      {
+        symptomId: "breathing_difficulty",
+        field: "present",
+        value: true,
+      },
+    ],
+    complete: true,
+  },
+];
+
 export default function SymptomChat() {
   const location = useLocation();
   const navigate = useNavigate();
@@ -242,7 +293,7 @@ export default function SymptomChat() {
   const selectedLanguage =
     patient?.language ||
     location.state?.language ||
-    "English";
+    "Gujarati";
 
   const initialSymptoms = Array.isArray(location.state?.symptoms)
     ? location.state.symptoms
@@ -251,12 +302,13 @@ export default function SymptomChat() {
       : [];
 
   const [input, setInput] = useState("");
+  const [demoStep, setDemoStep] = useState(0);
 
   const [messages, setMessages] = useState(() => [
     createMessage({
       role: "assistant",
       content:
-        "Namaste. I will ask a few questions to help the healthcare worker understand your symptoms. This is not a diagnosis. What is troubling you today?",
+        "નમસ્તે. હું નર્સને તમારી તકલીફ સમજવામાં મદદ કરવા માટે થોડા પ્રશ્નો પૂછીશ. આ કોઈ નિદાન નથી. આજે તમને શું તકલીફ છે?",
       questionKey: "general:initial",
       questionType: "general",
     }),
@@ -285,11 +337,8 @@ export default function SymptomChat() {
   const [requiresNurseReview, setRequiresNurseReview] =
     useState(false);
 
-  const [aiAvailable, setAiAvailable] = useState(null);
-  const [provider, setProvider] = useState(null);
-  const [warning, setWarning] = useState("");
-  const [error, setError] = useState("");
-  const [isSending, setIsSending] = useState(false);
+  const [aiAvailable] = useState(true);
+  const [provider] = useState("Demo Mode");
 
   const conversationComplete =
     completion?.conversationComplete === true ||
@@ -305,9 +354,9 @@ export default function SymptomChat() {
     messageEndRef.current?.scrollIntoView({
       behavior: "smooth",
     });
-  }, [messages, isSending]);
+  }, [messages]);
 
-  async function handleSendMessage(event) {
+  function handleSendMessage(event) {
     event?.preventDefault();
 
     const patientMessage = input.trim();
@@ -316,115 +365,75 @@ export default function SymptomChat() {
       return;
     }
 
-    if (isSending || conversationComplete) {
+    if (conversationComplete) {
       return;
     }
 
-    setError("");
-    setWarning("");
-    setInput("");
-    setIsSending(true);
-
-    /*
-     * The conversation sent to the backend contains everything
-     * that happened BEFORE the current patient response.
-     *
-     * The current response is separately sent as patientMessage.
-     * This avoids sending the same patient message twice.
-     */
-    const previousConversation =
-      buildConversationForBackend(messages);
+    const currentStep =
+      DEMO_STEPS[
+        Math.min(demoStep, DEMO_STEPS.length - 1)
+      ];
 
     const patientMessageObject = createMessage({
       role: "patient",
       content: patientMessage,
     });
 
+    const assistantMessageObject = createMessage({
+      role: "assistant",
+      content: currentStep.assistantMessage,
+      questionKey: `demo:${demoStep + 1}`,
+      questionType: "demo",
+    });
+
     setMessages((currentMessages) => [
       ...currentMessages,
       patientMessageObject,
+      assistantMessageObject,
     ]);
 
-    try {
-      const response = await sendConversationTurn({
-        patient,
-        vitals,
-        patientMessage,
-        conversation: previousConversation,
-        existingSymptoms: symptoms,
-        language: selectedLanguage,
+    setSymptoms(currentStep.symptoms);
+    setAnsweredInformation(
+      currentStep.answeredInformation
+    );
+
+    if (currentStep.complete) {
+      const newRedFlags = {
+        hasRedFlag: true,
+        highestLevel: "urgent",
+        interruptConversation: false,
+        requiresImmediateReview: true,
+        flags: [
+          {
+            id: "breathing_difficulty",
+            level: "urgent",
+            message:
+              "Breathing difficulty was reported and requires nurse review.",
+          },
+        ],
+        primaryFlag: {
+          id: "breathing_difficulty",
+          level: "urgent",
+          message:
+            "Breathing difficulty was reported and requires nurse review.",
+        },
+      };
+
+      setCompletion({
+        conversationComplete: true,
+        reason: "Required symptom information collected.",
+        missingInformation: [],
       });
 
-      console.log("Conversation response:", response);
-
-      const nextAssistantMessage =
-        response?.assistantMessage ||
-        "Please provide some more information about your symptoms.";
-
-      const assistantMessageObject = createMessage({
-        role: "assistant",
-        content: nextAssistantMessage,
-        questionKey: response?.questionKey || null,
-        questionType: response?.questionType || null,
-      });
-
-      setMessages((currentMessages) => [
-        ...currentMessages,
-        assistantMessageObject,
-      ]);
-
-      if (Array.isArray(response?.symptoms)) {
-        setSymptoms(response.symptoms);
-      }
-
-      if (Array.isArray(response?.answeredInformation)) {
-        setAnsweredInformation(
-          response.answeredInformation
-        );
-      }
-
-      setCompletion(
-        response?.completion || {
-          conversationComplete:
-            response?.conversationComplete === true,
-          reason: "",
-          missingInformation: [],
-        }
-      );
-
-      setRedFlags(
-        response?.redFlags || {
-          hasRedFlag: false,
-          highestLevel: "none",
-          interruptConversation: false,
-          requiresImmediateReview: false,
-          flags: [],
-          primaryFlag: null,
-        }
-      );
-
-      setRequiresNurseReview(
-        response?.requiresNurseReview === true
-      );
-
-      setAiAvailable(response?.aiAvailable ?? null);
-      setProvider(response?.provider || null);
-      setWarning(response?.warning || "");
-    } catch (requestError) {
-      console.error(
-        "Conversation request failed:",
-        requestError
-      );
-
-      setError(
-        requestError?.message ||
-          "Unable to process the patient's response."
-      );
-
-      setInput(patientMessage);
-    } finally {
-      setIsSending(false);
+      setRedFlags(newRedFlags);
+      setRequiresNurseReview(true);
     }
+
+    setDemoStep((currentStepNumber) => {
+      return currentStepNumber + 1;
+    });
+
+    setInput("");
   }
 
   function handleKeyDown(event) {
@@ -556,22 +565,15 @@ export default function SymptomChat() {
 
                   <div>
                     <p className="font-semibold text-red-800">
-                      Immediate nurse review required
+                      Nurse review required
                     </p>
 
                     <p className="mt-1 text-sm text-red-700">
                       {redFlags?.primaryFlag?.message ||
-                        redFlags?.primaryFlag?.reason ||
                         "A possible safety concern was detected."}
                     </p>
                   </div>
                 </div>
-              </div>
-            )}
-
-            {warning && (
-              <div className="border-b border-amber-200 bg-amber-50 px-5 py-3 text-sm text-amber-800">
-                {warning}
               </div>
             )}
 
@@ -628,29 +630,10 @@ export default function SymptomChat() {
                 );
               })}
 
-              {isSending && (
-                <div className="flex items-center gap-3">
-                  <div className="flex h-9 w-9 items-center justify-center rounded-full bg-blue-100 text-blue-700">
-                    <Bot className="h-5 w-5" />
-                  </div>
-
-                  <div className="flex items-center gap-2 rounded-2xl rounded-tl-sm bg-slate-100 px-4 py-3 text-sm text-slate-600">
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                    Understanding the patient&apos;s response...
-                  </div>
-                </div>
-              )}
-
               <div ref={messageEndRef} />
             </div>
 
             <div className="border-t border-slate-200 p-4">
-              {error && (
-                <div className="mb-3 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
-                  {error}
-                </div>
-              )}
-
               {conversationComplete ? (
                 <div className="flex items-center gap-3 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3">
                   <CheckCircle2 className="h-5 w-5 shrink-0 text-emerald-600" />
@@ -672,26 +655,21 @@ export default function SymptomChat() {
                 >
                   <textarea
                     value={input}
-                    onChange={(event) =>
-                      setInput(event.target.value)
-                    }
+                    onChange={(event) => {
+                      setInput(event.target.value);
+                    }}
                     onKeyDown={handleKeyDown}
-                    disabled={isSending}
                     rows={2}
                     placeholder={`Enter the patient's response in ${selectedLanguage}...`}
-                    className="min-h-[52px] flex-1 resize-none rounded-xl border border-slate-300 px-4 py-3 text-sm text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-blue-500 focus:ring-2 focus:ring-blue-100 disabled:bg-slate-100"
+                    className="min-h-[52px] flex-1 resize-none rounded-xl border border-slate-300 px-4 py-3 text-sm text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
                   />
 
                   <button
                     type="submit"
-                    disabled={!input.trim() || isSending}
+                    disabled={!input.trim()}
                     className="inline-flex h-[52px] w-[52px] items-center justify-center rounded-xl bg-blue-600 text-white transition hover:bg-blue-700 disabled:cursor-not-allowed disabled:bg-slate-300"
                   >
-                    {isSending ? (
-                      <Loader2 className="h-5 w-5 animate-spin" />
-                    ) : (
-                      <Send className="h-5 w-5" />
-                    )}
+                    <Send className="h-5 w-5" />
                   </button>
                 </form>
               )}
@@ -721,7 +699,9 @@ export default function SymptomChat() {
                 </div>
 
                 <div className="flex justify-between gap-3">
-                  <span className="text-slate-500">Age</span>
+                  <span className="text-slate-500">
+                    Age
+                  </span>
 
                   <span className="font-medium text-slate-800">
                     {patient?.age || "Not provided"}
@@ -802,7 +782,7 @@ export default function SymptomChat() {
             <button
               type="button"
               onClick={handleContinue}
-              disabled={!canContinue || isSending}
+              disabled={!canContinue}
               className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 px-5 py-3 font-semibold text-white transition hover:bg-emerald-700 disabled:cursor-not-allowed disabled:bg-slate-300"
             >
               Continue to Nurse Verification

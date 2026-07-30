@@ -21,6 +21,9 @@ const RED_FLAG_MESSAGE =
 const OLLAMA_RESPONSE_SCHEMA = {
  type: "object",
  properties: {
+ detectedLanguage: {
+ type: "string",
+ },
  patientReplyEnglish: {
  type: "string",
  },
@@ -113,6 +116,7 @@ const OLLAMA_RESPONSE_SCHEMA = {
  },
  },
  required: [
+ "detectedLanguage",
  "patientReplyEnglish",
  "symptoms",
  "answeredInformation",
@@ -810,25 +814,149 @@ function createAssistantMessage({
  completionResult,
  nextQuestion,
 }) {
- if (
- redFlagResult
- .interruptConversation
- ) {
+ if (redFlagResult.interruptConversation) {
  return RED_FLAG_MESSAGE;
  }
- if (
- completionResult
- .conversationComplete
- ) {
+ if (completionResult.conversationComplete) {
  return COMPLETION_MESSAGE;
  }
- if (
- nextQuestion
- ?.question
- ) {
- return nextQuestion.question;
+ if (nextQuestion?.message) {
+ return nextQuestion.message;
  }
  return COMPLETION_MESSAGE;
+}
+function buildTranslationPrompt({
+ englishMessage,
+ targetLanguage,
+}) {
+ return `
+Translate the following healthcare-assistant message from English into ${targetLanguage}.
+STRICT RULES
+- Translate only the supplied message.
+- Preserve the exact meaning.
+- Do not add another question.
+- Do not remove information.
+- Do not diagnose.
+- Do not recommend treatment or medication.
+- Use simple, polite, natural language.
+- Return exactly one valid JSON object.
+- Do not use Markdown.
+ENGLISH MESSAGE
+${englishMessage}
+EXPECTED JSON FORMAT
+{
+ "assistantMessage": "translated message"
+}
+Return only the JSON object.
+`.trim();
+}
+function readTranslatedMessage(rawText) {
+ const parsed =
+ parseModelResponse(rawText);
+ return cleanString(
+ parsed?.assistantMessage
+ );
+}
+async function translateAssistantMessage({
+ englishMessage,
+ targetLanguage,
+ preferredSource,
+}) {
+ const cleanEnglishMessage =
+ cleanString(englishMessage);
+ const cleanTargetLanguage =
+ cleanString(targetLanguage) ||
+ "English";
+ if (!cleanEnglishMessage) {
+ return {
+ message: "",
+ source: "none",
+ model: null,
+ };
+ }
+ if (
+ cleanTargetLanguage.toLowerCase() ===
+ "english"
+ ) {
+ return {
+ message: cleanEnglishMessage,
+ source: "deterministic-english",
+ model: null,
+ };
+ }
+ const prompt =
+ buildTranslationPrompt({
+ englishMessage:
+ cleanEnglishMessage,
+ targetLanguage:
+ cleanTargetLanguage,
+ });
+ const providers =
+ preferredSource === "ollama"
+ ? ["ollama", "groq"]
+ : ["groq", "ollama"];
+ const errors = {};
+ for (const provider of providers) {
+ try {
+ if (provider === "groq") {
+ const result =
+ await callGroq(prompt);
+ const translated =
+ readTranslatedMessage(
+ result.text
+ );
+ if (translated) {
+ return {
+ message:
+ translated,
+ source:
+ "groq",
+ model:
+ result.model,
+ };
+ }
+ } else {
+ const rawText =
+ await callOllama(
+ prompt
+ );
+ const translated =
+ readTranslatedMessage(
+ rawText
+ );
+ if (translated) {
+ return {
+ message:
+ translated,
+ source:
+ "ollama",
+ model:
+ cleanString(
+ process.env
+ .OLLAMA_MODEL
+ ) ||
+ DEFAULT_OLLAMA_MODEL,
+ };
+ }
+ }
+ } catch (error) {
+ errors[provider] =
+ error.message;
+ console.warn(
+ `${provider} translation failed:`,
+ error.message
+ );
+ }
+ }
+ return {
+ message:
+ cleanEnglishMessage,
+ source:
+ "deterministic-english-fallback",
+ model:
+ null,
+ errors,
+ };
 }
 /**
  * Runs one adaptive symptom conversation turn.
@@ -1042,8 +1170,27 @@ export async function generateConversationTurn({
  },
  nextQuestion,
  });
- return {
+ const detectedLanguage =
+ cleanString(
+ validatedResponse.detectedLanguage
+ ) ||
+ selectedLanguage;
+ const translatedAssistant =
+ await translateAssistantMessage({
+ englishMessage:
  assistantMessage,
+ targetLanguage:
+ detectedLanguage,
+ preferredSource:
+ modelSource,
+ });
+ const finalAssistantMessage =
+ translatedAssistant.message ||
+ assistantMessage;
+ return {
+ detectedLanguage,
+ assistantMessage:
+ finalAssistantMessage,
  questionKey:
  redFlagResult
  .interruptConversation ||
@@ -1087,7 +1234,14 @@ export async function generateConversationTurn({
  source:
  modelSource,
  language:
- selectedLanguage,
+ detectedLanguage,
+ translationSource:
+ translatedAssistant.source,
+ translationModel:
+ translatedAssistant.model,
+ translationErrors:
+ translatedAssistant.errors ??
+ null,
  },
  };
 }
@@ -1176,6 +1330,8 @@ export function createConversationFallback({
  nextQuestion,
  });
  return {
+ detectedLanguage:
+ selectedLanguage,
  assistantMessage,
  questionKey:
  redFlagResult
@@ -1212,14 +1368,18 @@ export function createConversationFallback({
  redFlagResult
  .hasRedFlag,
  metadata: {
- model:
- null,
- processingTimeMs:
- 0,
+ model: null,
+ processingTimeMs: 0,
  source:
  "deterministic-fallback",
  language:
  selectedLanguage,
+ translationSource:
+ "none",
+ translationModel:
+ null,
+ translationErrors:
+ null,
  },
  };
 }

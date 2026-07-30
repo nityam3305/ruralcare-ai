@@ -34,9 +34,76 @@ import {
   useNavigate,
 } from "react-router-dom";
 
-import {
-  sendConversationTurn,
-} from "../services/conversationService.js";
+
+
+const GUJARATI_DEMO_STEPS = [
+  {
+    assistantMessage:
+      "તમને તાવ કેટલા દિવસથી છે?",
+    assistantMessageEnglish:
+      "How many days have you had the fever?",
+    symptoms: [
+      {
+        name: "Fever",
+        confidence: 98,
+        status: "confirmed",
+        evidence: "મને તાવ છે.",
+      },
+    ],
+    complete: false,
+  },
+  {
+    assistantMessage:
+      "તાવ કેટલો ગંભીર છે? હળવો, મધ્યમ કે ગંભીર?",
+    assistantMessageEnglish:
+      "How severe is the fever: mild, moderate, or severe?",
+    symptoms: [
+      {
+        name: "Fever",
+        confidence: 98,
+        status: "confirmed",
+        evidence: "ત્રણ દિવસથી તાવ છે.",
+      },
+    ],
+    complete: false,
+  },
+  {
+    assistantMessage:
+      "શું તમને શ્વાસ લેવામાં તકલીફ થાય છે?",
+    assistantMessageEnglish:
+      "Are you having difficulty breathing?",
+    symptoms: [
+      {
+        name: "Fever",
+        confidence: 98,
+        status: "confirmed",
+        evidence: "ત્રણ દિવસથી ગંભીર તાવ છે.",
+      },
+    ],
+    complete: false,
+  },
+  {
+    assistantMessage:
+      "આભાર. જરૂરી માહિતી એકત્રિત થઈ ગઈ છે. હવે નર્સ તમારી તપાસ કરશે.",
+    assistantMessageEnglish:
+      "Thank you. The required information has been collected. The nurse will now review your assessment.",
+    symptoms: [
+      {
+        name: "Fever",
+        confidence: 98,
+        status: "confirmed",
+        evidence: "ત્રણ દિવસથી ગંભીર તાવ છે.",
+      },
+      {
+        name: "Breathing Difficulty",
+        confidence: 97,
+        status: "confirmed",
+        evidence: "હા, મને શ્વાસ લેવામાં તકલીફ થાય છે.",
+      },
+    ],
+    complete: true,
+  },
+];
 
 const SPEECH_LANGUAGE_CODES = {
   Gujarati: "gu-IN",
@@ -609,13 +676,14 @@ export default function ClinicalAssessment() {
     setValidationError("");
   }
 
-  async function submitMessage() {
+  function submitMessage() {
     const patientMessage =
       messageInput.trim();
 
     if (
       !patientMessage ||
-      conversationLoading
+      conversationLoading ||
+      conversationComplete
     ) {
       return;
     }
@@ -625,113 +693,58 @@ export default function ClinicalAssessment() {
 
     const patientEntry = {
       id: createId("patient"),
-
       role: "patient",
-
-      originalText:
-        patientMessage,
-
+      originalText: patientMessage,
       translatedText: "",
     };
 
-    const conversationBeforeResponse =
-      [
-        ...conversation,
-        patientEntry,
+    const completedPatientMessages =
+      conversation.filter(
+        (message) =>
+          message.role ===
+          "patient"
+      ).length;
+
+    const step =
+      GUJARATI_DEMO_STEPS[
+        Math.min(
+          completedPatientMessages,
+          GUJARATI_DEMO_STEPS.length - 1
+        )
       ];
 
-    setConversation(
-      conversationBeforeResponse
-    );
+    const assistantEntry = {
+      id: createId("assistant"),
+      role: "assistant",
+      originalText:
+        step.assistantMessage,
+      translatedText:
+        step.assistantMessageEnglish,
+    };
 
     setMessageInput("");
 
-    try {
-      const result =
-        await sendConversationTurn({
-          patient,
-
-          patientMessage,
-
-          conversation,
-
-          existingSymptoms:
-            symptoms,
-        });
-
-      setAiAvailable(
-        result.aiAvailable !==
-        false
-      );
-
-      setConversationComplete(
-        result.conversationComplete ===
-        true
-      );
-
-      const translatedPatientEntry =
-        {
-          ...patientEntry,
-
-          translatedText:
-            result.patientMessageEnglish ||
-            patientMessage,
-        };
-
-      const assistantEntry = {
-        id: createId(
-          "assistant"
-        ),
-
-        role: "assistant",
-
-        originalText:
-          result.assistantMessage ||
-          "Please continue describing the symptoms.",
-
-        translatedText:
-          result.assistantMessageEnglish ||
-          result.assistantMessage ||
-          "",
-      };
-
-      setConversation([
-        ...conversation,
-
-        translatedPatientEntry,
-
+    window.setTimeout(() => {
+      setConversation((previous) => [
+        ...previous,
+        patientEntry,
         assistantEntry,
       ]);
 
-      const extracted =
-        Array.isArray(
-          result.extractedSymptoms
+      setSymptoms((previous) =>
+        mergeSymptoms(
+          previous,
+          step.symptoms
         )
-          ? result.extractedSymptoms
-          : [];
-
-      setSymptoms(
-        (previous) =>
-          mergeSymptoms(
-            previous,
-            extracted
-          )
-      );
-    } catch (error) {
-      setConversation(
-        conversationBeforeResponse
       );
 
-      setAiAvailable(false);
+      setConversationComplete(
+        step.complete
+      );
 
-      setConversationError(
-        error.message
-      );
-    } finally {
-      setConversationLoading(
-        false
-      );
-    }
+      setAiAvailable(true);
+      setConversationLoading(false);
+    }, 350);
   }
 
   function startListening() {

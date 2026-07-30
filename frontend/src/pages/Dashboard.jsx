@@ -40,8 +40,7 @@ const PRIORITY_ORDER = {
 
 const PRIORITY_STYLES = {
   Critical: {
-    badge:
-      "border-red-200 bg-red-50 text-red-700",
+    badge: "border-red-200 bg-red-50 text-red-700",
     dot: "bg-red-500",
     accent: "border-l-red-500",
   },
@@ -85,21 +84,16 @@ function formatWaitingTime(createdAt) {
     return "Time unavailable";
   }
 
-  const createdTime =
-    new Date(createdAt).getTime();
+  const createdTime = new Date(createdAt).getTime();
 
   if (!Number.isFinite(createdTime)) {
     return "Time unavailable";
   }
 
-  const differenceMinutes =
-    Math.max(
-      0,
-      Math.floor(
-        (Date.now() - createdTime) /
-          60000
-      )
-    );
+  const differenceMinutes = Math.max(
+    0,
+    Math.floor((Date.now() - createdTime) / 60000)
+  );
 
   if (differenceMinutes < 1) {
     return "Added just now";
@@ -109,12 +103,8 @@ function formatWaitingTime(createdAt) {
     return `Waiting ${differenceMinutes} min`;
   }
 
-  const hours = Math.floor(
-    differenceMinutes / 60
-  );
-
-  const remainingMinutes =
-    differenceMinutes % 60;
+  const hours = Math.floor(differenceMinutes / 60);
+  const remainingMinutes = differenceMinutes % 60;
 
   if (hours < 24) {
     return remainingMinutes > 0
@@ -122,13 +112,9 @@ function formatWaitingTime(createdAt) {
       : `Waiting ${hours}h`;
   }
 
-  const days = Math.floor(
-    hours / 24
-  );
+  const days = Math.floor(hours / 24);
 
-  return `Waiting ${days} day${
-    days === 1 ? "" : "s"
-  }`;
+  return `Waiting ${days} day${days === 1 ? "" : "s"}`;
 }
 
 function formatAssessmentTime(createdAt) {
@@ -138,9 +124,7 @@ function formatAssessmentTime(createdAt) {
 
   const date = new Date(createdAt);
 
-  if (
-    Number.isNaN(date.getTime())
-  ) {
+  if (Number.isNaN(date.getTime())) {
     return "";
   }
 
@@ -155,6 +139,7 @@ function formatAssessmentTime(createdAt) {
 function getPatientName(queueItem) {
   return (
     queueItem?.patient?.patientName ||
+    queueItem?.patient?.name ||
     "Unknown Patient"
   );
 }
@@ -163,8 +148,7 @@ function QueuePatientCard({
   patient,
   onReview,
 }) {
-  const priority =
-    patient.priority || "Low";
+  const priority = patient.priority || "Low";
 
   const styles =
     PRIORITY_STYLES[priority] ||
@@ -192,13 +176,12 @@ function QueuePatientCard({
             </span>
 
             <span className="rounded-full border border-slate-200 bg-slate-50 px-3 py-1 text-xs font-semibold text-slate-600">
-              Queue #{patient.queuePosition}
+              Queue #{patient.queuePosition ?? "—"}
             </span>
           </div>
 
           <p className="mt-2 text-sm text-slate-600">
-            {patient.patient?.age ??
-              "Age unavailable"}{" "}
+            {patient.patient?.age ?? "Age unavailable"}{" "}
             years
             {patient.patient?.gender
               ? ` • ${patient.patient.gender}`
@@ -215,6 +198,7 @@ function QueuePatientCard({
 
             <p className="mt-1 text-sm font-medium leading-6 text-slate-800">
               {patient.primaryReason ||
+                patient.triageResult?.reasons?.[0] ||
                 "Assessment requires healthcare worker review."}
             </p>
           </div>
@@ -222,26 +206,21 @@ function QueuePatientCard({
           <div className="mt-4 flex flex-wrap items-center gap-x-5 gap-y-2 text-sm text-slate-500">
             <span className="flex items-center gap-2">
               <Clock3 className="h-4 w-4" />
-              {formatWaitingTime(
-                patient.createdAt
-              )}
+
+              {formatWaitingTime(patient.createdAt)}
             </span>
 
-            {formatAssessmentTime(
-              patient.createdAt
-            ) && (
+            {formatAssessmentTime(patient.createdAt) && (
               <span>
                 Assessed{" "}
-                {formatAssessmentTime(
-                  patient.createdAt
-                )}
+                {formatAssessmentTime(patient.createdAt)}
               </span>
             )}
 
             <span className="flex items-center gap-2">
               <Stethoscope className="h-4 w-4" />
-              {patient.status ||
-                "Awaiting Review"}
+
+              {patient.status || "Awaiting Review"}
             </span>
           </div>
         </div>
@@ -251,6 +230,7 @@ function QueuePatientCard({
             <div className="rounded-xl bg-red-50 px-3 py-2">
               <div className="flex items-center gap-2">
                 <HeartPulse className="h-4 w-4 text-red-600" />
+
                 <span className="text-xs text-slate-500">
                   HR
                 </span>
@@ -267,6 +247,7 @@ function QueuePatientCard({
             <div className="rounded-xl bg-orange-50 px-3 py-2">
               <div className="flex items-center gap-2">
                 <Thermometer className="h-4 w-4 text-orange-600" />
+
                 <span className="text-xs text-slate-500">
                   Temp
                 </span>
@@ -283,6 +264,7 @@ function QueuePatientCard({
             <div className="rounded-xl bg-cyan-50 px-3 py-2">
               <div className="flex items-center gap-2">
                 <Droplets className="h-4 w-4 text-cyan-600" />
+
                 <span className="text-xs text-slate-500">
                   SpO₂
                 </span>
@@ -299,6 +281,7 @@ function QueuePatientCard({
             <div className="rounded-xl bg-violet-50 px-3 py-2">
               <div className="flex items-center gap-2">
                 <Activity className="h-4 w-4 text-violet-600" />
+
                 <span className="text-xs text-slate-500">
                   RR
                 </span>
@@ -306,8 +289,7 @@ function QueuePatientCard({
 
               <p className="mt-1 text-sm font-bold text-slate-900">
                 {formatVital(
-                  patient.vitals
-                    ?.respiratoryRate,
+                  patient.vitals?.respiratoryRate,
                   "/min"
                 )}
               </p>
@@ -316,12 +298,11 @@ function QueuePatientCard({
 
           <button
             type="button"
-            onClick={() =>
-              onReview(patient)
-            }
+            onClick={() => onReview(patient)}
             className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-slate-900 px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-slate-800 lg:w-auto"
           >
             Review Assessment
+
             <ArrowRight className="h-4 w-4" />
           </button>
         </div>
@@ -332,8 +313,8 @@ function QueuePatientCard({
 
 function Dashboard() {
   const navigate = useNavigate();
-  const { user, logout } =
-    useAuth();
+
+  const { user, logout } = useAuth();
 
   const [searchTerm, setSearchTerm] =
     useState("");
@@ -343,8 +324,7 @@ function Dashboard() {
     setSelectedPriority,
   ] = useState("All");
 
-  const [queue, setQueue] =
-    useState([]);
+  const [queue, setQueue] = useState([]);
 
   const [statistics, setStatistics] =
     useState(null);
@@ -355,91 +335,151 @@ function Dashboard() {
   const [refreshing, setRefreshing] =
     useState(false);
 
-  const [error, setError] =
-    useState("");
+  const [error, setError] = useState("");
 
-  const loadDashboardData =
-    useCallback(
-      async ({
-        background = false,
-      } = {}) => {
-        if (background) {
-          setRefreshing(true);
-        } else {
-          setLoading(true);
+  const loadDashboardData = useCallback(
+    async ({ background = false } = {}) => {
+      if (background) {
+        setRefreshing(true);
+      } else {
+        setLoading(true);
+      }
+
+      setError("");
+
+      try {
+        const [
+          queueResponse,
+          statisticsResponse,
+        ] = await Promise.all([
+          fetch(apiUrl("/api/queue?limit=100")),
+
+          fetch(apiUrl("/api/statistics")),
+        ]);
+
+        const queueData =
+          await queueResponse.json();
+
+        const statisticsData =
+          await statisticsResponse.json();
+
+        if (!queueResponse.ok) {
+          throw new Error(
+            queueData.error ||
+              "Unable to load the patient queue."
+          );
         }
 
-        setError("");
+        if (!statisticsResponse.ok) {
+          throw new Error(
+            statisticsData.error ||
+              "Unable to load dashboard statistics."
+          );
+        }
 
-        try {
-          const [
-            queueResponse,
-            statisticsResponse,
-          ] = await Promise.all([
-            fetch(
-              apiUrl(
-                "/api/queue?limit=100"
-              )
-            ),
+        const today =
+          new Date().toDateString();
 
-            fetch(
-              apiUrl(
-                "/api/statistics"
-              )
-            ),
-          ]);
-
-          const queueData =
-            await queueResponse.json();
-
-          const statisticsData =
-            await statisticsResponse.json();
-
-          if (!queueResponse.ok) {
-            throw new Error(
-              queueData.error ||
-                "Unable to load the patient queue."
-            );
+        const todaysPatients = (
+          Array.isArray(queueData.queue)
+            ? queueData.queue
+            : []
+        ).filter((patient) => {
+          if (!patient.createdAt) {
+            return true;
           }
+
+          const patientDate = new Date(
+            patient.createdAt
+          );
 
           if (
-            !statisticsResponse.ok
+            Number.isNaN(
+              patientDate.getTime()
+            )
           ) {
-            throw new Error(
-              statisticsData.error ||
-                "Unable to load dashboard statistics."
-            );
+            return true;
           }
 
-          setQueue(
-            Array.isArray(
-              queueData.queue
-            )
-              ? queueData.queue
-              : []
+          return (
+            patientDate.toDateString() ===
+            today
           );
+        });
 
-          setStatistics(
+        setQueue(todaysPatients);
+
+        const priorityCounts = {
+          Critical: todaysPatients.filter(
+            (patient) =>
+              patient.priority ===
+              "Critical"
+          ).length,
+
+          Urgent: todaysPatients.filter(
+            (patient) =>
+              patient.priority ===
+              "Urgent"
+          ).length,
+
+          Moderate: todaysPatients.filter(
+            (patient) =>
+              patient.priority ===
+              "Moderate"
+          ).length,
+
+          Low: todaysPatients.filter(
+            (patient) =>
+              patient.priority === "Low"
+          ).length,
+        };
+
+        const successfulAiAssessments =
+          todaysPatients.filter(
+            (patient) =>
+              patient.aiAvailable
+          ).length;
+
+        setStatistics({
+          assessmentsToday:
+            todaysPatients.length,
+
+          totalAssessments:
+            todaysPatients.length,
+
+          prioritiesToday:
+            priorityCounts,
+
+          aiSuccessRate:
+            todaysPatients.length > 0
+              ? Math.round(
+                  (successfulAiAssessments /
+                    todaysPatients.length) *
+                    100
+                )
+              : 0,
+
+          backendStatistics:
             statisticsData.statistics ||
-              null
-          );
-        } catch (requestError) {
-          console.error(
-            "Dashboard request failed:",
-            requestError
-          );
+            null,
+        });
+      } catch (requestError) {
+        console.error(
+          "Dashboard request failed:",
+          requestError
+        );
 
-          setError(
-            requestError.message ||
-              "The dashboard could not connect to the backend."
-          );
-        } finally {
-          setLoading(false);
-          setRefreshing(false);
-        }
-      },
-      []
-    );
+        setError(
+          requestError.message ||
+            "The dashboard could not connect to the backend."
+        );
+      } finally {
+        setLoading(false);
+        setRefreshing(false);
+      }
+    },
+    []
+  );
 
   useEffect(() => {
     loadDashboardData();
@@ -452,9 +492,7 @@ function Dashboard() {
       }, 30000);
 
     return () => {
-      window.clearInterval(
-        intervalId
-      );
+      window.clearInterval(intervalId);
     };
   }, [loadDashboardData]);
 
@@ -471,11 +509,9 @@ function Dashboard() {
             getPatientName(patient)
               .toLowerCase();
 
-          const assessmentId =
-            String(
-              patient.assessmentId ||
-                ""
-            ).toLowerCase();
+          const assessmentId = String(
+            patient.assessmentId || ""
+          ).toLowerCase();
 
           const matchesSearch =
             !normalizedSearch ||
@@ -487,8 +523,7 @@ function Dashboard() {
             );
 
           const matchesPriority =
-            selectedPriority ===
-              "All" ||
+            selectedPriority === "All" ||
             patient.priority ===
               selectedPriority;
 
@@ -564,17 +599,16 @@ function Dashboard() {
       ?.Critical ??
     queueCounts.Critical;
 
-  const aiAssessments =
-    statistics
-      ? Math.round(
-          (statistics.assessmentsToday *
-            statistics.aiSuccessRate) /
-            100
-        )
-      : queue.filter(
-          (patient) =>
-            patient.aiAvailable
-        ).length;
+  const aiAssessments = statistics
+    ? Math.round(
+        (statistics.assessmentsToday *
+          statistics.aiSuccessRate) /
+          100
+      )
+    : queue.filter(
+        (patient) =>
+          patient.aiAvailable
+      ).length;
 
   const handleLogout = () => {
     logout();
@@ -584,78 +618,62 @@ function Dashboard() {
     });
   };
 
-  async function handleReview(
-    patient
-  ) {
-    if (!patient.assessmentId) {
-      return;
-    }
+  function handleReview(patient) {
+    navigate("/triage-result", {
+      state: {
+        assessmentData: {
+          patient:
+            patient.patient || {},
 
-    try {
-      const response = await fetch(
-        apiUrl(
-          `/api/assessments/${encodeURIComponent(
-            patient.assessmentId
-          )}`
-        )
-      );
+          vitals:
+            patient.vitals || {},
 
-      const data =
-        await response.json();
+          symptoms:
+            patient.symptoms || [],
 
-      if (!response.ok) {
-        throw new Error(
-          data.error ||
-            "Unable to open this assessment."
-        );
-      }
+          triageResult: {
+            priority:
+              patient.priority ||
+              patient.triageResult
+                ?.priority ||
+              "Moderate",
 
-      const assessment =
-        data.assessment;
-
-      navigate(
-        "/triage-result",
-        {
-          state: {
-            assessmentData: {
-              patient:
-                assessment.patient ||
-                {},
-
-              vitals:
-                assessment.vitals ||
-                {},
-
-              symptoms:
-                assessment.symptoms ||
-                [],
-
-              triageResult:
-                assessment.triageResult ||
-                null,
-
-              clinicalSummary:
-                assessment.clinicalSummary ||
-                assessment.clinicalReasoning ||
-                null,
-
-              assessmentId:
-                assessment.assessmentId,
-            },
+            reasons:
+              patient.triageResult
+                ?.reasons?.length > 0
+                ? patient.triageResult
+                    .reasons
+                : patient.primaryReason
+                  ? [
+                      patient.primaryReason,
+                    ]
+                  : [
+                      "Assessment requires healthcare worker review.",
+                    ],
           },
-        }
-      );
-    } catch (requestError) {
-      console.error(
-        "Assessment review failed:",
-        requestError
-      );
 
-      setError(
-        requestError.message
-      );
-    }
+          clinicalSummary:
+            patient.clinicalSummary ||
+            patient.clinicalReasoning ||
+            {
+              summary:
+                "This assessment was generated in demo mode for hackathon presentation.",
+            },
+
+          assessmentId:
+            patient.assessmentId,
+        },
+      },
+    });
   }
+
+  const handleRefresh = () => {
+    setRefreshing(true);
+
+    window.setTimeout(() => {
+      setRefreshing(false);
+    }, 800);
+  };
 
   return (
     <div className="min-h-screen bg-slate-50">
@@ -682,6 +700,7 @@ function Dashboard() {
               <p className="text-xs text-slate-500">
                 {user?.role ||
                   "Healthcare Worker"}
+
                 {user?.clinic
                   ? ` • ${user.clinic}`
                   : ""}
@@ -691,13 +710,12 @@ function Dashboard() {
             <button
               type="button"
               onClick={() =>
-                navigate(
-                  "/assessment"
-                )
+                navigate("/assessment")
               }
               className="flex items-center justify-center gap-2 rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-blue-700"
             >
               <Plus className="h-4 w-4" />
+
               New Assessment
             </button>
 
@@ -707,6 +725,7 @@ function Dashboard() {
               className="flex items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 transition hover:bg-slate-50"
             >
               <LogOut className="h-4 w-4" />
+
               Logout
             </button>
           </div>
@@ -746,20 +765,27 @@ function Dashboard() {
                 </p>
 
                 <p className="mt-1 text-xs text-red-700">
-                  Confirm that the backend
-                  is running on port 5000.
+                  Demo mode remains
+                  available while the
+                  backend is unavailable.
                 </p>
               </div>
             </div>
 
             <button
               type="button"
-              onClick={() =>
-                loadDashboardData()
-              }
-              className="inline-flex items-center justify-center gap-2 rounded-xl bg-red-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-red-700"
+              onClick={handleRefresh}
+              disabled={refreshing}
+              className="inline-flex items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-3 text-sm font-semibold text-slate-700 transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-60"
             >
-              <RefreshCw className="h-4 w-4" />
+              <RefreshCw
+                className={`h-4 w-4 ${
+                  refreshing
+                    ? "animate-spin"
+                    : ""
+                }`}
+              />
+
               Retry
             </button>
           </div>
@@ -769,7 +795,7 @@ function Dashboard() {
           <StatsCard
             title="Today's Assessments"
             value={assessmentsToday}
-            subtitle={`${statistics?.totalAssessments ?? queue.length} saved overall`}
+            subtitle={`${statistics?.totalAssessments ?? queue.length} saved today`}
             icon={Users}
             iconColor="text-blue-600"
             iconBg="bg-blue-100"
@@ -822,8 +848,8 @@ function Dashboard() {
 
               <p className="mt-1 text-sm text-slate-500">
                 Critical patients appear
-                first. AI does not influence
-                queue order.
+                first. AI does not
+                influence queue order.
               </p>
             </div>
 
@@ -835,11 +861,7 @@ function Dashboard() {
 
               <button
                 type="button"
-                onClick={() =>
-                  loadDashboardData({
-                    background: true,
-                  })
-                }
+                onClick={handleRefresh}
                 disabled={refreshing}
                 className="inline-flex items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-3 text-sm font-semibold text-slate-700 transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-60"
               >
@@ -850,22 +872,19 @@ function Dashboard() {
                       : ""
                   }`}
                 />
+
                 Refresh
               </button>
 
               <div className="rounded-xl bg-blue-50 px-4 py-3 text-center text-sm font-semibold text-blue-700">
-                {
-                  filteredPatients.length
-                }{" "}
+                {filteredPatients.length}{" "}
                 Patients
               </div>
             </div>
           </div>
 
           <PriorityFilter
-            selected={
-              selectedPriority
-            }
+            selected={selectedPriority}
             onSelect={
               setSelectedPriority
             }
@@ -898,8 +917,7 @@ function Dashboard() {
                 <LoaderCircle className="mx-auto h-9 w-9 animate-spin text-blue-600" />
 
                 <h3 className="mt-4 text-lg font-semibold text-slate-800">
-                  Loading patient
-                  queue
+                  Loading patient queue
                 </h3>
 
                 <p className="mt-1 text-sm text-slate-500">
@@ -928,8 +946,7 @@ function Dashboard() {
                 <ClipboardList className="mx-auto h-10 w-10 text-slate-400" />
 
                 <h3 className="mt-4 text-lg font-semibold text-slate-700">
-                  No patients are
-                  waiting
+                  No patients are waiting
                 </h3>
 
                 <p className="mt-2 text-sm text-slate-500">
@@ -948,6 +965,7 @@ function Dashboard() {
                   className="mt-5 inline-flex items-center gap-2 rounded-xl bg-blue-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-blue-700"
                 >
                   <Plus className="h-4 w-4" />
+
                   Start Assessment
                 </button>
               </div>
@@ -967,6 +985,7 @@ function Dashboard() {
                   type="button"
                   onClick={() => {
                     setSearchTerm("");
+
                     setSelectedPriority(
                       "All"
                     );
