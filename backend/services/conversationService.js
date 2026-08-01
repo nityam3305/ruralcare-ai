@@ -1553,9 +1553,13 @@ export async function createConversationFallback({
             conversation
         );
     const normalizedSymptoms =
-        normalizeExistingSymptoms(
-            existingSymptoms
-        );
+        addDeterministicSymptomMatches({
+            patientMessage,
+            symptoms:
+                normalizeExistingSymptoms(
+                    existingSymptoms
+                ),
+        });
     const selectedLanguage =
         cleanString(language) ||
         cleanString(

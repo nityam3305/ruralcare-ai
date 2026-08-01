@@ -169,7 +169,8 @@ function mergeSymptoms(
             id:
                 existingIndex >= 0
                     ? result[existingIndex].id
-                    : createId("symptom"),
+                    : symptom.id ||
+                      createId("symptom"),
 
             name,
 
