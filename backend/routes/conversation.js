@@ -190,16 +190,20 @@ router.post(
         });
     }
 
+    const selectedLanguage =
+      cleanString(
+        req.body.patient
+          ?.language ??
+          req.body.language
+      ) ||
+      "English";
+
     const input = {
       patient: {
         ...req.body.patient,
 
         language:
-          cleanString(
-            req.body.patient
-              ?.language ??
-              req.body.language
-          ),
+          selectedLanguage,
       },
 
       vitals:
@@ -215,11 +219,7 @@ router.post(
         ),
 
       language:
-        cleanString(
-          req.body.patient
-            ?.language ??
-            req.body.language
-        ),
+        selectedLanguage,
 
       conversation:
         Array.isArray(
@@ -249,12 +249,13 @@ router.post(
 
           requestId,
 
-          aiAvailable: true,
+          aiAvailable:
+            result.metadata?.source !==
+            "deterministic-fallback",
 
           provider:
-            result.metadata
-              ?.source ||
-            "ollama",
+            result.metadata?.source ||
+            "unknown",
 
           ...result,
 
@@ -274,7 +275,7 @@ router.post(
 
       try {
         const fallback =
-          createConversationFallback(
+          await createConversationFallback(
             input
           );
 
@@ -293,7 +294,7 @@ router.post(
             ...fallback,
 
             warning:
-              "Local AI conversation is unavailable. The nurse can continue with manual text entry and symptom recording.",
+              "AI extraction is temporarily unavailable. The nurse can continue with manual text entry and symptom recording.",
 
             processingTimeMs:
               roundDuration(

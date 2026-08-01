@@ -15,17 +15,33 @@ export const SYMPTOM_CATALOG = {
       {
         field: "duration",
         required: true,
-        question: "How long have you had the fever?",
+
+        question:
+          "How long have you had the fever?",
+
+        translations: {
+          Gujarati:
+            "તમને તાવ કેટલા સમયથી છે?",
+        },
       },
+
       {
         field: "severity",
         required: true,
+
         question:
           "How severe does the fever feel: mild, moderate, or severe?",
+
+        translations: {
+          Gujarati:
+            "તાવ કેટલો ગંભીર લાગે છે: હળવો, મધ્યમ કે ગંભીર?",
+        },
       },
     ],
 
-    nurseVitals: ["temperature"],
+    nurseVitals: [
+      "temperature",
+    ],
   },
 
   cough: {
@@ -43,19 +59,40 @@ export const SYMPTOM_CATALOG = {
       {
         field: "duration",
         required: true,
-        question: "How long have you had the cough?",
+
+        question:
+          "How long have you had the cough?",
+
+        translations: {
+          Gujarati:
+            "તમને ઉધરસ કેટલા સમયથી છે?",
+        },
       },
+
       {
         field: "type",
         required: true,
+
         question:
           "Is the cough dry, or are you bringing up mucus?",
+
+        translations: {
+          Gujarati:
+            "ઉધરસ સુકી છે કે કફ સાથે આવે છે?",
+        },
       },
+
       {
         field: "blood",
         required: true,
+
         question:
           "Have you noticed any blood while coughing?",
+
+        translations: {
+          Gujarati:
+            "ઉધરસ વખતે તમને લોહી દેખાયું છે?",
+        },
       },
     ],
 
@@ -83,19 +120,40 @@ export const SYMPTOM_CATALOG = {
       {
         field: "duration",
         required: true,
-        question: "How long have you felt weak?",
+
+        question:
+          "How long have you felt weak?",
+
+        translations: {
+          Gujarati:
+            "તમને નબળાઈ કેટલા સમયથી લાગે છે?",
+        },
       },
+
       {
         field: "severity",
         required: true,
+
         question:
           "Is the weakness mild, moderate, or severe?",
+
+        translations: {
+          Gujarati:
+            "નબળાઈ હળવી, મધ્યમ કે ગંભીર છે?",
+        },
       },
+
       {
         field: "walkingDifficulty",
         required: true,
+
         question:
           "Are you able to stand and walk normally?",
+
+        translations: {
+          Gujarati:
+            "શું તમે સામાન્ય રીતે ઊભા રહી અને ચાલી શકો છો?",
+        },
       },
     ],
 
@@ -108,7 +166,8 @@ export const SYMPTOM_CATALOG = {
 
   breathingDifficulty: {
     id: "breathingDifficulty",
-    displayName: "Breathing difficulty",
+    displayName:
+      "Breathing difficulty",
 
     aliases: [
       "breathing difficulty",
@@ -124,20 +183,40 @@ export const SYMPTOM_CATALOG = {
       {
         field: "duration",
         required: true,
+
         question:
           "How long have you had difficulty breathing?",
+
+        translations: {
+          Gujarati:
+            "તમને શ્વાસ લેવામાં તકલીફ કેટલા સમયથી છે?",
+        },
       },
+
       {
         field: "severity",
         required: true,
+
         question:
           "Is the breathing difficulty mild, moderate, or severe?",
+
+        translations: {
+          Gujarati:
+            "શ્વાસ લેવામાં તકલીફ હળવી, મધ્યમ કે ગંભીર છે?",
+        },
       },
+
       {
         field: "atRest",
         required: true,
+
         question:
           "Does the breathing difficulty happen even while resting?",
+
+        translations: {
+          Gujarati:
+            "શું આરામ કરતી વખતે પણ શ્વાસ લેવામાં તકલીફ થાય છે?",
+        },
       },
     ],
 
@@ -163,19 +242,40 @@ export const SYMPTOM_CATALOG = {
       {
         field: "duration",
         required: true,
-        question: "How long have you been vomiting?",
+
+        question:
+          "How long have you been vomiting?",
+
+        translations: {
+          Gujarati:
+            "તમને ઉલ્ટી કેટલા સમયથી થાય છે?",
+        },
       },
+
       {
         field: "frequency",
         required: true,
+
         question:
           "About how many times have you vomited?",
+
+        translations: {
+          Gujarati:
+            "તમને અંદાજે કેટલી વાર ઉલ્ટી થઈ છે?",
+        },
       },
+
       {
         field: "blood",
         required: true,
+
         question:
           "Have you noticed any blood in the vomit?",
+
+        translations: {
+          Gujarati:
+            "શું ઉલ્ટીમાં લોહી દેખાયું છે?",
+        },
       },
     ],
 
@@ -201,20 +301,40 @@ export const SYMPTOM_CATALOG = {
       {
         field: "duration",
         required: true,
+
         question:
           "How long have you had loose or watery stools?",
+
+        translations: {
+          Gujarati:
+            "તમને પાતળા અથવા પાણી જેવા ઝાડા કેટલા સમયથી છે?",
+        },
       },
+
       {
         field: "frequency",
         required: true,
+
         question:
           "About how many times have you passed loose stools?",
+
+        translations: {
+          Gujarati:
+            "તમને અંદાજે કેટલી વાર પાતળા ઝાડા થયા છે?",
+        },
       },
+
       {
         field: "blood",
         required: true,
+
         question:
           "Have you noticed blood in the stool?",
+
+        translations: {
+          Gujarati:
+            "શું ઝાડામાં લોહી દેખાયું છે?",
+        },
       },
     ],
 
@@ -240,20 +360,40 @@ export const SYMPTOM_CATALOG = {
       {
         field: "duration",
         required: true,
+
         question:
           "How long have you had the chest pain?",
+
+        translations: {
+          Gujarati:
+            "તમને છાતીમાં દુખાવો કેટલા સમયથી છે?",
+        },
       },
+
       {
         field: "severity",
         required: true,
+
         question:
           "Is the chest pain mild, moderate, or severe?",
+
+        translations: {
+          Gujarati:
+            "છાતીનો દુખાવો હળવો, મધ્યમ કે ગંભીર છે?",
+        },
       },
+
       {
         field: "radiation",
         required: true,
+
         question:
           "Does the pain spread to your arm, back, neck, or jaw?",
+
+        translations: {
+          Gujarati:
+            "શું દુખાવો હાથ, પીઠ, ગળા અથવા જડબા સુધી ફેલાય છે?",
+        },
       },
     ],
 
@@ -279,19 +419,40 @@ export const SYMPTOM_CATALOG = {
       {
         field: "duration",
         required: true,
-        question: "How long have you had the headache?",
+
+        question:
+          "How long have you had the headache?",
+
+        translations: {
+          Gujarati:
+            "તમને માથાનો દુખાવો કેટલા સમયથી છે?",
+        },
       },
+
       {
         field: "severity",
         required: true,
+
         question:
           "Is the headache mild, moderate, or severe?",
+
+        translations: {
+          Gujarati:
+            "માથાનો દુખાવો હળવો, મધ્યમ કે ગંભીર છે?",
+        },
       },
+
       {
         field: "suddenOnset",
         required: true,
+
         question:
           "Did the headache begin suddenly?",
+
+        translations: {
+          Gujarati:
+            "શું માથાનો દુખાવો અચાનક શરૂ થયો હતો?",
+        },
       },
     ],
 
@@ -316,13 +477,27 @@ export const SYMPTOM_CATALOG = {
       {
         field: "duration",
         required: true,
-        question: "How long have you felt dizzy?",
+
+        question:
+          "How long have you felt dizzy?",
+
+        translations: {
+          Gujarati:
+            "તમને ચક્કર કેટલા સમયથી આવે છે?",
+        },
       },
+
       {
         field: "fainting",
         required: true,
+
         question:
           "Have you fainted or nearly fainted?",
+
+        translations: {
+          Gujarati:
+            "શું તમે બેભાન થયા છો અથવા બેભાન થવા જેવું લાગ્યું છે?",
+        },
       },
     ],
 
@@ -335,7 +510,8 @@ export const SYMPTOM_CATALOG = {
 
   abdominalPain: {
     id: "abdominalPain",
-    displayName: "Abdominal pain",
+    displayName:
+      "Abdominal pain",
 
     aliases: [
       "abdominal pain",
@@ -348,20 +524,40 @@ export const SYMPTOM_CATALOG = {
       {
         field: "duration",
         required: true,
+
         question:
           "How long have you had the abdominal pain?",
+
+        translations: {
+          Gujarati:
+            "તમને પેટમાં દુખાવો કેટલા સમયથી છે?",
+        },
       },
+
       {
         field: "severity",
         required: true,
+
         question:
           "Is the abdominal pain mild, moderate, or severe?",
+
+        translations: {
+          Gujarati:
+            "પેટનો દુખાવો હળવો, મધ્યમ કે ગંભીર છે?",
+        },
       },
+
       {
         field: "location",
         required: true,
+
         question:
           "Where exactly is the pain located?",
+
+        translations: {
+          Gujarati:
+            "દુખાવો ચોક્કસ કયા ભાગમાં થાય છે?",
+        },
       },
     ],
 
@@ -375,28 +571,107 @@ export const SYMPTOM_CATALOG = {
 
 export const GENERAL_QUESTIONS = [
   {
-    key: "general:additionalSymptoms",
+    key:
+      "general:additionalSymptoms",
+
     question:
       "Are you experiencing any other symptoms?",
+
+    translations: {
+      Gujarati:
+        "શું તમને અન્ય કોઈ લક્ષણો પણ છે?",
+    },
   },
 ];
 
-export function getCatalogEntry(symptomId) {
-  return SYMPTOM_CATALOG[symptomId] || null;
+export function getCatalogEntry(
+  symptomId
+) {
+  return (
+    SYMPTOM_CATALOG[
+      symptomId
+    ] ||
+    null
+  );
 }
 
 export function getAllowedSymptomIds() {
-  return Object.keys(SYMPTOM_CATALOG);
+  return Object.keys(
+    SYMPTOM_CATALOG
+  );
 }
 
-export function isAllowedSymptom(symptomId) {
-  return Boolean(SYMPTOM_CATALOG[symptomId]);
+export function isAllowedSymptom(
+  symptomId
+) {
+  return Boolean(
+    SYMPTOM_CATALOG[
+      symptomId
+    ]
+  );
 }
 
-export function getSymptomFollowUps(symptomId) {
-  return SYMPTOM_CATALOG[symptomId]?.followUps || [];
+export function getSymptomFollowUps(
+  symptomId
+) {
+  return (
+    SYMPTOM_CATALOG[
+      symptomId
+    ]?.followUps ||
+    []
+  );
 }
 
-export function getRequiredNurseVitals(symptomId) {
-  return SYMPTOM_CATALOG[symptomId]?.nurseVitals || [];
+export function getRequiredNurseVitals(
+  symptomId
+) {
+  return (
+    SYMPTOM_CATALOG[
+      symptomId
+    ]?.nurseVitals ||
+    []
+  );
+}
+
+export function getLocalizedQuestion(
+  question,
+  language = "English"
+) {
+  if (
+    !question ||
+    typeof question !==
+      "object"
+  ) {
+    return "";
+  }
+
+  const selectedLanguage =
+    typeof language ===
+      "string"
+      ? language.trim()
+      : "English";
+
+  if (
+    selectedLanguage &&
+    selectedLanguage !==
+      "English"
+  ) {
+    const translated =
+      question.translations?.[
+        selectedLanguage
+      ];
+
+    if (
+      typeof translated ===
+        "string" &&
+      translated.trim()
+    ) {
+      return translated.trim();
+    }
+  }
+
+  return typeof question.question ===
+    "string"
+    ? question.question.trim()
+    : "";
 }

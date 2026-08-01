@@ -17,7 +17,9 @@ function cleanString(value) {
     : "";
 }
 
-function normalizeSymptoms(symptoms = []) {
+function normalizeSymptoms(
+  symptoms = []
+) {
   if (!Array.isArray(symptoms)) {
     return [];
   }
@@ -25,7 +27,8 @@ function normalizeSymptoms(symptoms = []) {
   return symptoms
     .filter(isObject)
     .map((symptom) => {
-      const id = cleanString(symptom.id);
+      const id =
+        cleanString(symptom.id);
 
       if (!isAllowedSymptom(id)) {
         return null;
@@ -35,8 +38,11 @@ function normalizeSymptoms(symptoms = []) {
         id,
 
         name:
-          cleanString(symptom.name) ||
-          SYMPTOM_CATALOG[id].displayName,
+          cleanString(
+            symptom.name
+          ) ||
+          SYMPTOM_CATALOG[id]
+            .displayName,
 
         present:
           symptom.present !== false,
@@ -49,28 +55,42 @@ function normalizeSymptoms(symptoms = []) {
 
         confidence:
           Number.isFinite(
-            Number(symptom.confidence)
+            Number(
+              symptom.confidence
+            )
           )
-            ? Number(symptom.confidence)
+            ? Number(
+                symptom.confidence
+              )
             : null,
 
         attributes:
-          isObject(symptom.attributes)
+          isObject(
+            symptom.attributes
+          )
             ? {
                 ...symptom.attributes,
               }
             : {},
 
         source:
-          cleanString(symptom.source) ||
+          cleanString(
+            symptom.source
+          ) ||
           "patient",
       };
     })
     .filter(Boolean);
 }
 
-function normalizeConversation(conversation = []) {
-  if (!Array.isArray(conversation)) {
+function normalizeConversation(
+  conversation = []
+) {
+  if (
+    !Array.isArray(
+      conversation
+    )
+  ) {
     return [];
   }
 
@@ -78,33 +98,47 @@ function normalizeConversation(conversation = []) {
     .filter(isObject)
     .map((message) => ({
       role:
-        message.role === "assistant"
+        message.role ===
+        "assistant"
           ? "assistant"
           : "patient",
 
       content:
         cleanString(
           message.content ??
+            message.originalText ??
             message.message ??
             message.text
         ),
 
       questionKey:
-        cleanString(message.questionKey) ||
+        cleanString(
+          message.questionKey
+        ) ||
         null,
 
       questionType:
-        cleanString(message.questionType) ||
+        cleanString(
+          message.questionType
+        ) ||
         null,
 
       timestamp:
-        message.timestamp ?? null,
+        message.timestamp ??
+        null,
     }))
-    .filter((message) => message.content);
+    .filter(
+      (message) =>
+        message.content
+    );
 }
 
-function normalizeNurseActions(actions = []) {
-  if (!Array.isArray(actions)) {
+function normalizeNurseActions(
+  actions = []
+) {
+  if (
+    !Array.isArray(actions)
+  ) {
     return [];
   }
 
@@ -112,27 +146,38 @@ function normalizeNurseActions(actions = []) {
     .filter(isObject)
     .map((action) => ({
       id:
-        cleanString(action.id) ||
+        cleanString(
+          action.id
+        ) ||
         null,
 
       type:
-        cleanString(action.type) ||
+        cleanString(
+          action.type
+        ) ||
         "vital_required",
 
       field:
-        cleanString(action.field) ||
+        cleanString(
+          action.field
+        ) ||
         null,
 
       label:
-        cleanString(action.label) ||
+        cleanString(
+          action.label
+        ) ||
         null,
 
       message:
-        cleanString(action.message) ||
+        cleanString(
+          action.message
+        ) ||
         null,
 
       status:
-        action.status === "completed"
+        action.status ===
+        "completed"
           ? "completed"
           : "pending",
 
@@ -154,6 +199,16 @@ export function createInitialAssessment({
   nurseActions = [],
   triage = {},
 } = {}) {
+  const normalizedSymptoms =
+    normalizeSymptoms(
+      symptoms
+    );
+
+  const normalizedConversation =
+    normalizeConversation(
+      conversation
+    );
+
   return {
     patient:
       isObject(patient)
@@ -170,16 +225,18 @@ export function createInitialAssessment({
         : {},
 
     symptoms:
-      normalizeSymptoms(symptoms),
+      normalizedSymptoms,
 
     deniedSymptoms:
-      normalizeSymptoms(symptoms)
+      normalizedSymptoms
         .filter(
           (symptom) =>
-            symptom.present === false
+            symptom.present ===
+            false
         )
         .map(
-          (symptom) => symptom.id
+          (symptom) =>
+            symptom.id
         ),
 
     nurseActions:
@@ -188,12 +245,10 @@ export function createInitialAssessment({
       ),
 
     conversation:
-      normalizeConversation(
-        conversation
-      ),
+      normalizedConversation,
 
     askedQuestions:
-      normalizeConversation(conversation)
+      normalizedConversation
         .filter(
           (message) =>
             message.role ===
@@ -212,16 +267,20 @@ export function createInitialAssessment({
           }
         : {},
 
-    conversationComplete: false,
+    conversationComplete:
+      false,
 
-    requiresNurseReview: false,
+    requiresNurseReview:
+      false,
 
     metadata: {
       createdAt:
-        new Date().toISOString(),
+        new Date()
+          .toISOString(),
 
       updatedAt:
-        new Date().toISOString(),
+        new Date()
+          .toISOString(),
     },
   };
 }
@@ -229,25 +288,32 @@ export function createInitialAssessment({
 export function normalizeAssessment(
   assessment = {}
 ) {
+  const safeAssessment =
+    isObject(assessment)
+      ? assessment
+      : {};
+
   const normalized =
     createInitialAssessment({
       patient:
-        assessment.patient,
+        safeAssessment.patient,
 
       vitals:
-        assessment.vitals,
+        safeAssessment.vitals,
 
       symptoms:
-        assessment.symptoms,
+        safeAssessment.symptoms,
 
       conversation:
-        assessment.conversation,
+        safeAssessment
+          .conversation,
 
       nurseActions:
-        assessment.nurseActions,
+        safeAssessment
+          .nurseActions,
 
       triage:
-        assessment.triage,
+        safeAssessment.triage,
     });
 
   return {
@@ -255,47 +321,64 @@ export function normalizeAssessment(
 
     deniedSymptoms:
       Array.isArray(
-        assessment.deniedSymptoms
+        safeAssessment
+          .deniedSymptoms
       )
         ? [
             ...new Set(
-              assessment.deniedSymptoms
+              safeAssessment
+                .deniedSymptoms
                 .map(cleanString)
-                .filter(isAllowedSymptom)
+                .filter(
+                  isAllowedSymptom
+                )
             ),
           ]
-        : normalized.deniedSymptoms,
+        : normalized
+            .deniedSymptoms,
 
     askedQuestions:
       Array.isArray(
-        assessment.askedQuestions
+        safeAssessment
+          .askedQuestions
       )
         ? [
             ...new Set(
-              assessment.askedQuestions
+              safeAssessment
+                .askedQuestions
                 .map(cleanString)
                 .filter(Boolean)
             ),
           ]
-        : normalized.askedQuestions,
+        : normalized
+            .askedQuestions,
 
     conversationComplete:
-      assessment.conversationComplete ===
+      safeAssessment
+        .conversationComplete ===
       true,
 
     requiresNurseReview:
-      assessment.requiresNurseReview ===
+      safeAssessment
+        .requiresNurseReview ===
       true,
 
     metadata: {
       ...normalized.metadata,
+
       ...(
-        isObject(assessment.metadata)
-          ? assessment.metadata
+        isObject(
+          safeAssessment
+            .metadata
+        )
+          ? safeAssessment
+              .metadata
           : {}
       ),
+
       updatedAt:
-        new Date().toISOString(),
+        new Date()
+          .toISOString(),
     },
   };
 }
@@ -305,7 +388,9 @@ export function addConversationMessage(
   message
 ) {
   const state =
-    normalizeAssessment(assessment);
+    normalizeAssessment(
+      assessment
+    );
 
   const normalizedMessage =
     normalizeConversation([
@@ -327,8 +412,11 @@ export function addConversationMessage(
     normalizedMessage.questionKey
       ? [
           ...new Set([
-            ...state.askedQuestions,
-            normalizedMessage.questionKey,
+            ...state
+              .askedQuestions,
+
+            normalizedMessage
+              .questionKey,
           ]),
         ]
       : state.askedQuestions;
@@ -344,8 +432,10 @@ export function addConversationMessage(
 
     metadata: {
       ...state.metadata,
+
       updatedAt:
-        new Date().toISOString(),
+        new Date()
+          .toISOString(),
     },
   };
 }
@@ -355,10 +445,14 @@ export function setSymptoms(
   symptoms
 ) {
   const state =
-    normalizeAssessment(assessment);
+    normalizeAssessment(
+      assessment
+    );
 
   const normalizedSymptoms =
-    normalizeSymptoms(symptoms);
+    normalizeSymptoms(
+      symptoms
+    );
 
   return {
     ...state,
@@ -370,16 +464,20 @@ export function setSymptoms(
       normalizedSymptoms
         .filter(
           (symptom) =>
-            symptom.present === false
+            symptom.present ===
+            false
         )
         .map(
-          (symptom) => symptom.id
+          (symptom) =>
+            symptom.id
         ),
 
     metadata: {
       ...state.metadata,
+
       updatedAt:
-        new Date().toISOString(),
+        new Date()
+          .toISOString(),
     },
   };
 }
@@ -389,7 +487,9 @@ export function setVitals(
   vitals
 ) {
   const state =
-    normalizeAssessment(assessment);
+    normalizeAssessment(
+      assessment
+    );
 
   return {
     ...state,
@@ -404,8 +504,10 @@ export function setVitals(
 
     metadata: {
       ...state.metadata,
+
       updatedAt:
-        new Date().toISOString(),
+        new Date()
+          .toISOString(),
     },
   };
 }
@@ -415,7 +517,9 @@ export function setNurseActions(
   nurseActions
 ) {
   const state =
-    normalizeAssessment(assessment);
+    normalizeAssessment(
+      assessment
+    );
 
   return {
     ...state,
@@ -427,8 +531,10 @@ export function setNurseActions(
 
     metadata: {
       ...state.metadata,
+
       updatedAt:
-        new Date().toISOString(),
+        new Date()
+          .toISOString(),
     },
   };
 }
@@ -438,7 +544,9 @@ export function setConversationComplete(
   value
 ) {
   const state =
-    normalizeAssessment(assessment);
+    normalizeAssessment(
+      assessment
+    );
 
   return {
     ...state,
@@ -448,8 +556,10 @@ export function setConversationComplete(
 
     metadata: {
       ...state.metadata,
+
       updatedAt:
-        new Date().toISOString(),
+        new Date()
+          .toISOString(),
     },
   };
 }
@@ -459,7 +569,9 @@ export function setRequiresNurseReview(
   value
 ) {
   const state =
-    normalizeAssessment(assessment);
+    normalizeAssessment(
+      assessment
+    );
 
   return {
     ...state,
@@ -469,8 +581,10 @@ export function setRequiresNurseReview(
 
     metadata: {
       ...state.metadata,
+
       updatedAt:
-        new Date().toISOString(),
+        new Date()
+          .toISOString(),
     },
   };
 }
@@ -479,7 +593,9 @@ export function getPresentSymptoms(
   assessment
 ) {
   const state =
-    normalizeAssessment(assessment);
+    normalizeAssessment(
+      assessment
+    );
 
   return state.symptoms.filter(
     (symptom) =>
@@ -491,7 +607,9 @@ export function getDeniedSymptoms(
   assessment
 ) {
   const state =
-    normalizeAssessment(assessment);
+    normalizeAssessment(
+      assessment
+    );
 
   return state.symptoms.filter(
     (symptom) =>
@@ -503,11 +621,14 @@ export function getLastAssistantQuestion(
   assessment
 ) {
   const state =
-    normalizeAssessment(assessment);
+    normalizeAssessment(
+      assessment
+    );
 
   for (
     let index =
-      state.conversation.length - 1;
+      state.conversation.length -
+      1;
     index >= 0;
     index -= 1
   ) {
@@ -531,9 +652,22 @@ export function hasAskedQuestion(
   questionKey
 ) {
   const state =
-    normalizeAssessment(assessment);
+    normalizeAssessment(
+      assessment
+    );
 
-  return state.askedQuestions.includes(
-    cleanString(questionKey)
-  );
+  const normalizedQuestionKey =
+    cleanString(
+      questionKey
+    );
+
+  if (!normalizedQuestionKey) {
+    return false;
+  }
+
+  return state
+    .askedQuestions
+    .includes(
+      normalizedQuestionKey
+    );
 }

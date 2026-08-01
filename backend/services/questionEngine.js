@@ -17,7 +17,10 @@ function cleanString(value) {
 }
 
 function hasMeaningfulValue(value) {
-  if (value === true || value === false) {
+  if (
+    value === true ||
+    value === false
+  ) {
     return true;
   }
 
@@ -29,7 +32,25 @@ function hasMeaningfulValue(value) {
     return value.trim().length > 0;
   }
 
-  return value !== null && value !== undefined;
+  return (
+    value !== null &&
+    value !== undefined
+  );
+}
+
+function normalizeSymptomId(
+  symptomId
+) {
+  return cleanString(symptomId)
+    .replace(
+      /([a-z0-9])([A-Z])/g,
+      "$1_$2"
+    )
+    .replace(
+      /[\s-]+/g,
+      "_"
+    )
+    .toLowerCase();
 }
 
 function getSymptomFieldValue(
@@ -47,19 +68,25 @@ function getSymptomFieldValue(
     return symptom[field] ?? null;
   }
 
-  return symptom.attributes?.[field] ?? null;
+  return (
+    symptom.attributes?.[field] ??
+    null
+  );
 }
 
 function isFollowUpAnswered(
   symptom,
   followUp
 ) {
-  const value = getSymptomFieldValue(
-    symptom,
-    followUp.field
-  );
+  const value =
+    getSymptomFieldValue(
+      symptom,
+      followUp.field
+    );
 
-  return hasMeaningfulValue(value);
+  return hasMeaningfulValue(
+    value
+  );
 }
 
 function buildSymptomQuestionKey(
@@ -74,7 +101,9 @@ function buildSymptomQuestion({
   followUp,
 }) {
   const catalogEntry =
-    getCatalogEntry(symptom.id);
+    getCatalogEntry(
+      symptom.id
+    );
 
   return {
     questionKey:
@@ -83,24 +112,30 @@ function buildSymptomQuestion({
         followUp.field
       ),
 
-    questionType: "symptom",
+    questionType:
+      "symptom",
 
-    symptomId: symptom.id,
+    symptomId:
+      symptom.id,
 
     symptomName:
       symptom.name ||
       catalogEntry?.displayName ||
       symptom.id,
 
-    field: followUp.field,
+    field:
+      followUp.field,
 
     required:
       followUp.required !== false,
 
     message:
-      cleanString(followUp.question),
+      cleanString(
+        followUp.question
+      ),
 
-    blocking: true,
+    blocking:
+      true,
   };
 }
 
@@ -108,7 +143,9 @@ function getUnansweredFollowUps(
   symptom
 ) {
   const followUps =
-    getSymptomFollowUps(symptom.id);
+    getSymptomFollowUps(
+      symptom.id
+    );
 
   return followUps
     .filter(
@@ -124,50 +161,87 @@ function getUnansweredFollowUps(
     );
 }
 
+/*
+ * Every required follow-up must be asked at least once.
+ *
+ * We intentionally do not use getUnansweredFollowUps() here,
+ * because an AI-extracted or inferred value must not silently
+ * cause a required deterministic question to be skipped.
+ */
 function getUnaskedFollowUps({
   assessment,
   symptom,
 }) {
-  return getUnansweredFollowUps(
-    symptom
-  ).filter((followUp) => {
-    const questionKey =
-      buildSymptomQuestionKey(
-        symptom.id,
-        followUp.field
-      );
-
-    return !hasAskedQuestion(
-      assessment,
-      questionKey
+  const followUps =
+    getSymptomFollowUps(
+      symptom.id
     );
-  });
+
+  return followUps
+    .filter(
+      (followUp) =>
+        followUp.required !== false
+    )
+    .filter((followUp) => {
+      const questionKey =
+        buildSymptomQuestionKey(
+          symptom.id,
+          followUp.field
+        );
+
+      return !hasAskedQuestion(
+        assessment,
+        questionKey
+      );
+    });
 }
 
+/*
+ * Repeat a required question only when:
+ * 1. it has already been asked, and
+ * 2. its field still has no meaningful answer.
+ */
 function getRepeatedUnansweredFollowUps({
   assessment,
   symptom,
 }) {
-  return getUnansweredFollowUps(
-    symptom
-  ).filter((followUp) => {
-    const questionKey =
-      buildSymptomQuestionKey(
-        symptom.id,
-        followUp.field
-      );
-
-    return hasAskedQuestion(
-      assessment,
-      questionKey
+  const followUps =
+    getSymptomFollowUps(
+      symptom.id
     );
-  });
+
+  return followUps
+    .filter(
+      (followUp) =>
+        followUp.required !== false
+    )
+    .filter((followUp) => {
+      const questionKey =
+        buildSymptomQuestionKey(
+          symptom.id,
+          followUp.field
+        );
+
+      return (
+        hasAskedQuestion(
+          assessment,
+          questionKey
+        ) &&
+        !isFollowUpAnswered(
+          symptom,
+          followUp
+        )
+      );
+    });
 }
 
 function getGeneralQuestion(
   assessment
 ) {
-  for (const generalQuestion of GENERAL_QUESTIONS) {
+  for (
+    const generalQuestion of
+    GENERAL_QUESTIONS
+  ) {
     if (
       !generalQuestion?.key ||
       !generalQuestion?.question
@@ -188,22 +262,28 @@ function getGeneralQuestion(
       questionKey:
         generalQuestion.key,
 
-      questionType: "general",
+      questionType:
+        "general",
 
-      symptomId: null,
+      symptomId:
+        null,
 
-      symptomName: null,
+      symptomName:
+        null,
 
-      field: null,
+      field:
+        null,
 
-      required: false,
+      required:
+        false,
 
       message:
         cleanString(
           generalQuestion.question
         ),
 
-      blocking: false,
+      blocking:
+        false,
     };
   }
 
@@ -214,20 +294,26 @@ function getSymptomPriority(
   symptomId
 ) {
   const priorities = {
-    breathingDifficulty: 1,
-    chestPain: 2,
+    breathing_difficulty: 1,
+    chest_pain: 2,
     dizziness: 3,
     vomiting: 4,
     diarrhea: 5,
+    diarrhoea: 5,
     fever: 6,
     weakness: 7,
-    abdominalPain: 8,
+    abdominal_pain: 8,
     headache: 9,
     cough: 10,
   };
 
+  const normalizedId =
+    normalizeSymptomId(
+      symptomId
+    );
+
   return (
-    priorities[symptomId] ??
+    priorities[normalizedId] ??
     100
   );
 }
@@ -238,15 +324,25 @@ function sortSymptomsByPriority(
   return [...symptoms].sort(
     (first, second) => {
       const priorityDifference =
-        getSymptomPriority(first.id) -
-        getSymptomPriority(second.id);
+        getSymptomPriority(
+          first.id
+        ) -
+        getSymptomPriority(
+          second.id
+        );
 
-      if (priorityDifference !== 0) {
+      if (
+        priorityDifference !== 0
+      ) {
         return priorityDifference;
       }
 
-      return first.id.localeCompare(
-        second.id
+      return String(
+        first.id || ""
+      ).localeCompare(
+        String(
+          second.id || ""
+        )
       );
     }
   );
@@ -256,20 +352,32 @@ export function getPendingQuestions(
   assessment
 ) {
   const state =
-    normalizeAssessment(assessment);
+    normalizeAssessment(
+      assessment
+    );
 
   const presentSymptoms =
     sortSymptomsByPriority(
-      getPresentSymptoms(state)
+      getPresentSymptoms(
+        state
+      )
     );
 
   const questions = [];
 
-  for (const symptom of presentSymptoms) {
+  for (
+    const symptom of
+    presentSymptoms
+  ) {
     const followUps =
-      getUnansweredFollowUps(symptom);
+      getUnansweredFollowUps(
+        symptom
+      );
 
-    for (const followUp of followUps) {
+    for (
+      const followUp of
+      followUps
+    ) {
       questions.push(
         buildSymptomQuestion({
           symptom,
@@ -286,31 +394,53 @@ export function getNextQuestion(
   assessment
 ) {
   const state =
-    normalizeAssessment(assessment);
+    normalizeAssessment(
+      assessment
+    );
 
   const presentSymptoms =
     sortSymptomsByPriority(
-      getPresentSymptoms(state)
+      getPresentSymptoms(
+        state
+      )
     );
 
-  for (const symptom of presentSymptoms) {
+  /*
+   * First ask each required symptom follow-up once.
+   */
+  for (
+    const symptom of
+    presentSymptoms
+  ) {
     const unaskedFollowUps =
       getUnaskedFollowUps({
-        assessment: state,
+        assessment:
+          state,
+
         symptom,
       });
 
-    if (unaskedFollowUps.length > 0) {
+    if (
+      unaskedFollowUps.length >
+      0
+    ) {
       return buildSymptomQuestion({
         symptom,
+
         followUp:
           unaskedFollowUps[0],
       });
     }
   }
 
+  /*
+   * Only move to a general question after every required
+   * symptom follow-up has already been asked once.
+   */
   const generalQuestion =
-    getGeneralQuestion(state);
+    getGeneralQuestion(
+      state
+    );
 
   if (generalQuestion) {
     return generalQuestion;
@@ -323,23 +453,36 @@ export function getFirstRepeatedQuestion(
   assessment
 ) {
   const state =
-    normalizeAssessment(assessment);
+    normalizeAssessment(
+      assessment
+    );
 
   const presentSymptoms =
     sortSymptomsByPriority(
-      getPresentSymptoms(state)
+      getPresentSymptoms(
+        state
+      )
     );
 
-  for (const symptom of presentSymptoms) {
+  for (
+    const symptom of
+    presentSymptoms
+  ) {
     const repeatedFollowUps =
       getRepeatedUnansweredFollowUps({
-        assessment: state,
+        assessment:
+          state,
+
         symptom,
       });
 
-    if (repeatedFollowUps.length > 0) {
+    if (
+      repeatedFollowUps.length >
+      0
+    ) {
       return buildSymptomQuestion({
         symptom,
+
         followUp:
           repeatedFollowUps[0],
       });
@@ -363,22 +506,35 @@ export function getMissingRequiredFields(
   assessment
 ) {
   const state =
-    normalizeAssessment(assessment);
+    normalizeAssessment(
+      assessment
+    );
 
   const presentSymptoms =
     sortSymptomsByPriority(
-      getPresentSymptoms(state)
+      getPresentSymptoms(
+        state
+      )
     );
 
   const missingFields = [];
 
-  for (const symptom of presentSymptoms) {
+  for (
+    const symptom of
+    presentSymptoms
+  ) {
     const unansweredFollowUps =
-      getUnansweredFollowUps(symptom);
+      getUnansweredFollowUps(
+        symptom
+      );
 
-    for (const followUp of unansweredFollowUps) {
+    for (
+      const followUp of
+      unansweredFollowUps
+    ) {
       missingFields.push({
-        symptomId: symptom.id,
+        symptomId:
+          symptom.id,
 
         symptomName:
           symptom.name ||
@@ -387,7 +543,8 @@ export function getMissingRequiredFields(
           )?.displayName ||
           symptom.id,
 
-        field: followUp.field,
+        field:
+          followUp.field,
 
         questionKey:
           buildSymptomQuestionKey(
@@ -396,10 +553,13 @@ export function getMissingRequiredFields(
           ),
 
         question:
-          followUp.question,
+          cleanString(
+            followUp.question
+          ),
 
         required:
-          followUp.required !== false,
+          followUp.required !==
+          false,
       });
     }
   }
@@ -415,7 +575,8 @@ export function formatQuestionForConversation(
   }
 
   return {
-    role: "assistant",
+    role:
+      "assistant",
 
     content:
       cleanString(
@@ -433,8 +594,12 @@ export function formatQuestionForConversation(
     timestamp:
       new Date().toISOString(),
   };
-  
 }
-export function getMissingInformation(input = {}) {
-  return getMissingRequiredFields(input);
+
+export function getMissingInformation(
+  input = {}
+) {
+  return getMissingRequiredFields(
+    input
+  );
 }

@@ -15,7 +15,10 @@ function cleanString(value) {
 }
 
 function isMeaningfulAnswer(value) {
-  if (value === true || value === false) {
+  if (
+    value === true ||
+    value === false
+  ) {
     return true;
   }
 
@@ -24,37 +27,90 @@ function isMeaningfulAnswer(value) {
   }
 
   if (typeof value === "string") {
-    return value.trim().length > 0;
+    const normalized =
+      value.trim().toLowerCase();
+
+    if (!normalized) {
+      return false;
+    }
+
+    const emptyValues = new Set([
+      "unknown",
+      "not known",
+      "not provided",
+      "not mentioned",
+      "unspecified",
+      "none",
+      "null",
+      "n/a",
+      "na",
+    ]);
+
+    return !emptyValues.has(
+      normalized
+    );
   }
 
-  return value !== null && value !== undefined;
+  return (
+    value !== null &&
+    value !== undefined
+  );
 }
 
-function hasGeneralQuestionBeenAsked(assessment) {
+function hasGeneralQuestionBeenAsked(
+  assessment
+) {
   return assessment.askedQuestions.includes(
     "general:additionalSymptoms"
   );
 }
 
-function getLastPatientMessage(assessment) {
+function getLastPatientMessage(
+  assessment
+) {
   for (
-    let index = assessment.conversation.length - 1;
+    let index =
+      assessment.conversation.length -
+      1;
     index >= 0;
     index -= 1
   ) {
-    const message = assessment.conversation[index];
+    const message =
+      assessment.conversation[
+        index
+      ];
 
-    if (message.role === "patient") {
-      return cleanString(message.content);
+    if (
+      message.role === "patient"
+    ) {
+      return cleanString(
+        message.content
+      );
     }
   }
 
   return "";
 }
 
-function patientDeniedAdditionalSymptoms(assessment) {
+function normalizePatientReply(
+  value
+) {
+  return cleanString(value)
+    .toLowerCase()
+    .replace(/[.,!?।]/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function patientDeniedAdditionalSymptoms(
+  assessment
+) {
   const lastPatientMessage =
-    getLastPatientMessage(assessment).toLowerCase();
+    normalizePatientReply(
+      getLastPatientMessage(
+        assessment
+      )
+    );
 
   if (!lastPatientMessage) {
     return false;
@@ -64,6 +120,7 @@ function patientDeniedAdditionalSymptoms(assessment) {
     /^no$/,
     /^nope$/,
     /^none$/,
+    /^nothing$/,
     /^nothing else$/,
     /^no other symptoms$/,
     /^no additional symptoms$/,
@@ -71,39 +128,90 @@ function patientDeniedAdditionalSymptoms(assessment) {
     /^that is all$/,
     /^only that$/,
     /^just that$/,
-    /^nothing$/,
     /^i have no other symptoms$/,
     /^i don't have any other symptoms$/,
     /^i do not have any other symptoms$/,
+
+    /^ના$/,
+    /^નહીં$/,
+    /^નહિ$/,
+    /^બીજું કંઈ નથી$/,
+    /^બીજુ કંઈ નથી$/,
+    /^બીજા કોઈ લક્ષણો નથી$/,
+    /^માત્ર એટલું જ$/,
+    /^બસ એટલું જ$/,
+
+    /^नहीं$/,
+    /^नही$/,
+    /^और कोई लक्षण नहीं$/,
+    /^कोई और लक्षण नहीं$/,
+    /^बस इतना ही$/,
+
+    /^नाही$/,
+    /^इतर कोणतीही लक्षणे नाहीत$/,
+    /^बस एवढेच$/,
+
+    /^না$/,
+    /^আর কোনো উপসর্গ নেই$/,
+    /^এটুকুই$/,
+
+    /^இல்லை$/,
+    /^வேறு அறிகுறிகள் இல்லை$/,
+
+    /^లేదు$/,
+    /^ఇతర లక్షణాలు లేవు$/,
+
+    /^ಇಲ್ಲ$/,
+    /^ಬೇರೆ ಯಾವುದೇ ಲಕ್ಷಣಗಳಿಲ್ಲ$/,
   ];
 
-  return denialPatterns.some((pattern) =>
-    pattern.test(
-      lastPatientMessage
-        .replace(/[.,!?]/g, "")
-        .trim()
-    )
+  return denialPatterns.some(
+    (pattern) =>
+      pattern.test(
+        lastPatientMessage
+      )
   );
 }
 
-function getAnsweredRequiredFieldCount(assessment) {
-  const symptoms = getPresentSymptoms(assessment);
+function getAnsweredRequiredFieldCount(
+  assessment
+) {
+  const symptoms =
+    getPresentSymptoms(
+      assessment
+    );
 
   let count = 0;
 
-  for (const symptom of symptoms) {
-    if (isMeaningfulAnswer(symptom.duration)) {
+  for (
+    const symptom of symptoms
+  ) {
+    if (
+      isMeaningfulAnswer(
+        symptom.duration
+      )
+    ) {
       count += 1;
     }
 
-    if (isMeaningfulAnswer(symptom.severity)) {
+    if (
+      isMeaningfulAnswer(
+        symptom.severity
+      )
+    ) {
       count += 1;
     }
 
-    for (const value of Object.values(
-      symptom.attributes || {}
-    )) {
-      if (isMeaningfulAnswer(value)) {
+    for (
+      const value of Object.values(
+        symptom.attributes || {}
+      )
+    ) {
+      if (
+        isMeaningfulAnswer(
+          value
+        )
+      ) {
         count += 1;
       }
     }
@@ -115,24 +223,39 @@ function getAnsweredRequiredFieldCount(assessment) {
 export function evaluateConversationCompletion(
   assessment
 ) {
-  const state = normalizeAssessment(assessment);
+  const state =
+    normalizeAssessment(
+      assessment
+    );
 
-  const presentSymptoms = getPresentSymptoms(state);
+  const presentSymptoms =
+    getPresentSymptoms(
+      state
+    );
 
   const missingRequiredFields =
-    getMissingRequiredFields(state);
+    getMissingRequiredFields(
+      state
+    );
 
-  const hasSymptoms = presentSymptoms.length > 0;
+  const hasSymptoms =
+    presentSymptoms.length > 0;
 
   const requiredQuestionsComplete =
-    !hasPendingRequiredQuestions(state);
+    !hasPendingRequiredQuestions(
+      state
+    );
 
   const generalQuestionAsked =
-    hasGeneralQuestionBeenAsked(state);
+    hasGeneralQuestionBeenAsked(
+      state
+    );
 
   const additionalSymptomsResolved =
     generalQuestionAsked &&
-    patientDeniedAdditionalSymptoms(state);
+    patientDeniedAdditionalSymptoms(
+      state
+    );
 
   const complete =
     hasSymptoms &&
@@ -141,6 +264,9 @@ export function evaluateConversationCompletion(
 
   return {
     complete,
+
+    conversationComplete:
+      complete,
 
     hasSymptoms,
 
@@ -153,17 +279,24 @@ export function evaluateConversationCompletion(
     missingRequiredFields,
 
     answeredRequiredFieldCount:
-      getAnsweredRequiredFieldCount(state),
+      getAnsweredRequiredFieldCount(
+        state
+      ),
 
-    reason: complete
-      ? "All required symptom follow-up questions are answered and the patient reported no additional symptoms."
-      : getIncompleteReason({
-          hasSymptoms,
-          requiredQuestionsComplete,
-          generalQuestionAsked,
-          additionalSymptomsResolved,
-          missingRequiredFields,
-        }),
+    reason:
+      complete
+        ? "All required symptom follow-up questions are answered and the patient reported no additional symptoms."
+        : getIncompleteReason({
+            hasSymptoms,
+
+            requiredQuestionsComplete,
+
+            generalQuestionAsked,
+
+            additionalSymptomsResolved,
+
+            missingRequiredFields,
+          }),
   };
 }
 
@@ -178,7 +311,9 @@ function getIncompleteReason({
     return "No supported symptom has been identified yet.";
   }
 
-  if (!requiredQuestionsComplete) {
+  if (
+    !requiredQuestionsComplete
+  ) {
     const firstMissing =
       missingRequiredFields[0];
 
@@ -193,7 +328,9 @@ function getIncompleteReason({
     return "The patient has not yet been asked whether there are any additional symptoms.";
   }
 
-  if (!additionalSymptomsResolved) {
+  if (
+    !additionalSymptomsResolved
+  ) {
     return "The patient's response about additional symptoms has not been resolved.";
   }
 
@@ -203,10 +340,15 @@ function getIncompleteReason({
 export function markConversationCompletion(
   assessment
 ) {
-  const state = normalizeAssessment(assessment);
+  const state =
+    normalizeAssessment(
+      assessment
+    );
 
   const result =
-    evaluateConversationCompletion(state);
+    evaluateConversationCompletion(
+      state
+    );
 
   return {
     ...state,
@@ -214,12 +356,15 @@ export function markConversationCompletion(
     conversationComplete:
       result.complete,
 
-    completion: result,
+    completion:
+      result,
 
     metadata: {
       ...state.metadata,
+
       updatedAt:
-        new Date().toISOString(),
+        new Date()
+          .toISOString(),
     },
   };
 }
@@ -245,16 +390,20 @@ export function getCompletionMessage(
   }
 
   return {
-    role: "assistant",
+    role:
+      "assistant",
 
     content:
       "Thank you. I have enough information for the nurse to review your symptoms.",
 
-    questionKey: null,
+    questionKey:
+      null,
 
-    questionType: "completion",
+    questionType:
+      "completion",
 
     timestamp:
-      new Date().toISOString(),
+      new Date()
+        .toISOString(),
   };
 }
