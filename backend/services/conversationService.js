@@ -1067,6 +1067,50 @@ function addDeterministicSymptomMatches({
         );
     }
 
+    if (
+        text.includes("માથાનો દુખાવો") ||
+        text.includes("માથું દુખે") ||
+        text.includes("માથામાં દુખાવો") ||
+        text.includes("headache") ||
+        text.includes("head pain") ||
+        text.includes("pain in my head")
+    ) {
+        addSymptom(
+            "headache",
+            "Headache"
+        );
+    }
+
+    if (
+        text.includes("ચક્કર") ||
+        text.includes("ચક્કર આવે") ||
+        text.includes("માથું ચક્કરાય") ||
+        text.includes("dizziness") ||
+        text.includes("dizzy") ||
+        text.includes("lightheaded") ||
+        text.includes("room spinning")
+    ) {
+        addSymptom(
+            "dizziness",
+            "Dizziness"
+        );
+    }
+
+    if (
+        text.includes("પેટમાં દુખાવો") ||
+        text.includes("પેટ દુખે") ||
+        text.includes("પેટમાં દુખે") ||
+        text.includes("abdominal pain") ||
+        text.includes("stomach pain") ||
+        text.includes("belly pain") ||
+        text.includes("pain in stomach")
+    ) {
+        addSymptom(
+            "abdominalPain",
+            "Abdominal pain"
+        );
+    }
+
     return result;
 }
 
