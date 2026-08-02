@@ -1,4 +1,4 @@
-const API_URL = "http://localhost:5000";
+import { apiUrl } from "../config/api.js";
 
 export async function generateClinicalReasoning({
   patient = {},
@@ -8,7 +8,7 @@ export async function generateClinicalReasoning({
 }) {
   try {
     const response = await fetch(
-      `${API_URL}/api/clinical-reasoning`,
+      apiUrl("/api/clinical-reasoning"),
       {
         method: "POST",
 

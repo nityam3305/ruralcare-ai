@@ -1,0 +1,29 @@
+services:
+  - type: web
+    name: ruralcare-ai-api
+    runtime: node
+    rootDir: backend
+    buildCommand: npm ci
+    startCommand: npm start
+    healthCheckPath: /
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: FRONTEND_URL
+        value: https://ruralcare-ai.onrender.com
+      - key: GROQ_API_KEY
+        sync: false
+
+  - type: web
+    name: ruralcare-ai
+    runtime: static
+    rootDir: frontend
+    buildCommand: npm ci && npm run build
+    staticPublishPath: ./dist
+    envVars:
+      - key: VITE_API_BASE_URL
+        value: https://ruralcare-ai-api.onrender.com
+    routes:
+      - type: rewrite
+        source: /*
+        destination: /index.html

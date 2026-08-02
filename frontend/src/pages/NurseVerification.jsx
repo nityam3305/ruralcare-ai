@@ -9,20 +9,36 @@ import {
 } from "lucide-react";
 import { useLocation, useNavigate } from "react-router-dom";
 
+function readAssessmentDraft() {
+  try {
+    return JSON.parse(
+      sessionStorage.getItem(
+        "currentAssessmentDraft"
+      ) || "null"
+    );
+  } catch {
+    return null;
+  }
+}
+
 function NurseVerification() {
   const navigate = useNavigate();
   const location = useLocation();
 
-  const patient = location.state?.patient || {};
-  const symptoms = location.state?.symptoms || [];
-  const vitals = location.state?.vitals || {};
+  const assessmentData =
+    location.state?.assessmentData ||
+    location.state ||
+    readAssessmentDraft() ||
+    {};
+
+  const patient = assessmentData.patient || {};
+  const symptoms = assessmentData.symptoms || [];
+  const vitals = assessmentData.vitals || {};
 
   const handleContinue = () => {
     navigate("/triage-result", {
       state: {
-        patient,
-        symptoms,
-        vitals,
+        assessmentData,
       },
     });
   };

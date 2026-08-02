@@ -22,6 +22,20 @@ import {
   useNavigate,
 } from "react-router-dom";
 
+import { apiUrl } from "../config/api";
+
+function readAssessmentDraft() {
+  try {
+    return JSON.parse(
+      sessionStorage.getItem(
+        "currentAssessmentDraft"
+      ) || "null"
+    );
+  } catch {
+    return null;
+  }
+}
+
 export default function TriageResult({
   assessmentData: assessmentDataProp,
   onNavigateToDashboard,
@@ -49,6 +63,7 @@ export default function TriageResult({
     assessmentDataProp ||
     location.state?.assessmentData ||
     location.state ||
+    readAssessmentDraft() ||
     {};
 
   const patient =
@@ -123,7 +138,7 @@ export default function TriageResult({
         };
 
         const response = await fetch(
-          "http://localhost:5000/api/clinical-reasoning",
+          apiUrl("/api/clinical-reasoning"),
           {
             method: "POST",
 
@@ -212,6 +227,33 @@ export default function TriageResult({
             data.aiMetadata ||
             {},
         });
+
+        sessionStorage.setItem(
+          "currentAssessmentDraft",
+          JSON.stringify({
+            ...assessmentData,
+            patient:
+              data.patient || patient,
+            vitals:
+              data.vitals || vitals,
+            symptoms:
+              data.symptoms || symptoms,
+            conversation:
+              assessmentData.conversation,
+            provisionalWarnings:
+              assessmentData.provisionalWarnings,
+            conversationMetadata:
+              assessmentData.conversationMetadata,
+            assessmentId:
+              data.assessmentId ||
+              assessmentData.assessmentId,
+            triageResult:
+              data.triageResult ||
+              frontendTriageResult,
+            clinicalReasoning:
+              returnedSummary,
+          })
+        );
 
         if (data.triageResult) {
           setBackendTriageResult(
