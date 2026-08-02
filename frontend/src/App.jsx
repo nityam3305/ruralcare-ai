@@ -15,6 +15,7 @@ import ClinicalAssessment from "./pages/ClinicalAssessment";
 import NurseVerification from "./pages/NurseVerification";
 import TriageResult from "./pages/TriageResult";
 import SymptomChat from "./pages/SymptomChat";
+import DoctorReview from "./pages/DoctorReview";
 
 function App() {
   return (
@@ -68,6 +69,11 @@ function App() {
         <Route
           path="/triage-result"
           element={<TriageResult />}
+        />
+
+        <Route
+          path="/doctor-review"
+          element={<DoctorReview />}
         />
       </Route>
 

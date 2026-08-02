@@ -30,6 +30,33 @@ function cleanString(value) {
     : "";
 }
 
+function validateOptionalString(
+  value,
+  fieldName,
+  maximumLength,
+  errors
+) {
+  if (
+    value !== undefined &&
+    typeof value !== "string"
+  ) {
+    errors.push(
+      `${fieldName} must be a string.`
+    );
+
+    return;
+  }
+
+  if (
+    cleanString(value).length >
+    maximumLength
+  ) {
+    errors.push(
+      `${fieldName} must not exceed ${maximumLength} characters.`
+    );
+  }
+}
+
 function validateDoctorReview(body) {
   const errors = [];
 
@@ -140,6 +167,27 @@ function validateDoctorReview(body) {
       "Doctor notes must not exceed 5000 characters."
     );
   }
+
+  validateOptionalString(
+    doctorReview.diagnosis,
+    "Diagnosis",
+    1000,
+    errors
+  );
+
+  validateOptionalString(
+    doctorReview.treatmentPlan,
+    "Treatment plan",
+    5000,
+    errors
+  );
+
+  validateOptionalString(
+    doctorReview.doctorNotes,
+    "Doctor notes",
+    5000,
+    errors
+  );
 
   return {
     valid: errors.length === 0,
@@ -264,6 +312,21 @@ router.post(
         notes:
           cleanString(
             input.notes
+          ),
+
+        diagnosis:
+          cleanString(
+            input.diagnosis
+          ),
+
+        treatmentPlan:
+          cleanString(
+            input.treatmentPlan
+          ),
+
+        doctorNotes:
+          cleanString(
+            input.doctorNotes
           ),
 
         disposition:

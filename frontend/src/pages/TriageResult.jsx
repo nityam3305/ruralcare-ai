@@ -38,7 +38,6 @@ function readAssessmentDraft() {
 
 export default function TriageResult({
   assessmentData: assessmentDataProp,
-  onNavigateToDashboard,
 }) {
   const location = useLocation();
   const navigate = useNavigate();
@@ -447,16 +446,26 @@ export default function TriageResult({
     };
   }
 
-  function handleDashboardNavigation() {
-    if (
-      typeof onNavigateToDashboard ===
-      "function"
-    ) {
-      onNavigateToDashboard();
-      return;
-    }
+  function handleDoctorReviewNavigation() {
+    const finalizedAssessment = {
+      ...assessmentData,
+      triageResult: finalTriageResult,
+      clinicalReasoning:
+        clinicalSummary ||
+        assessmentData.clinicalReasoning,
+    };
 
-    navigate("/dashboard");
+    sessionStorage.setItem(
+      "currentAssessmentDraft",
+      JSON.stringify(finalizedAssessment)
+    );
+
+    navigate("/doctor-review", {
+      state: {
+        assessmentData:
+          finalizedAssessment,
+      },
+    });
   }
 
   const priorityStyles =
@@ -878,11 +887,11 @@ export default function TriageResult({
           <button
             type="button"
             onClick={
-              handleDashboardNavigation
+              handleDoctorReviewNavigation
             }
             className="inline-flex items-center gap-2 rounded-xl bg-blue-600 px-6 py-3 font-semibold text-white shadow-sm transition hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2"
           >
-            Proceed to Clinical Dashboard
+            Proceed to Doctor Review
             <ArrowRight className="h-4 w-4" />
           </button>
         </div>
