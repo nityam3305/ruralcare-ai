@@ -3,6 +3,7 @@ import { validateConversationResponse } from "./jsonValidator.js";
 import { getNextQuestion } from "./questionEngine.js";
 import { evaluateConversationCompletion } from "./completionEngine.js";
 import { evaluateRedFlags } from "./redFlagEngine.js";
+import { generateJsonWithProviders } from "./aiProvider.js";
 import Groq from "groq-sdk";
 
 const DEFAULT_GROQ_MODEL = "llama-3.3-70b-versatile";
@@ -1301,38 +1302,30 @@ export async function generateConversationTurn({
     let modelName =
         "";
     try {
-        const groqResult =
-            await callGroq(
-                prompt
-            );
+        const providerResult =
+            await generateJsonWithProviders({
+                prompt,
+                maxTokens: 250,
+                ollamaTimeoutMs:
+                    getConfiguredTimeout(),
+                validateResult:
+                    ({ text }) =>
+                        validateConversationResponse(
+                            parseModelResponse(
+                                text
+                            )
+                        ),
+            });
         rawModelResponse =
-            groqResult.text;
+            providerResult.text;
         modelSource =
-            "groq";
+            providerResult.provider;
         modelName =
-            groqResult.model;
-    } catch (groqError) {
-        console.warn(
-            "Groq conversation request failed. Falling back to Ollama:",
-            groqError.message
-        );
-        try {
-            rawModelResponse =
-                await callOllama(
-                    prompt
-                );
-            modelSource =
-                "ollama";
-            modelName =
-                cleanString(
-                    process.env
-                        .OLLAMA_MODEL
-                ) ||
-                DEFAULT_OLLAMA_MODEL;
-        } catch (ollamaError) {
+            providerResult.model;
+    } catch (providerError) {
             console.warn(
-                "Ollama conversation request failed. Using deterministic fallback:",
-                ollamaError.message
+                "Conversation AI providers failed. Using deterministic fallback:",
+                providerError.message
             );
             const fallback =
                 await createConversationFallback({
@@ -1356,15 +1349,12 @@ export async function generateConversationTurn({
                     processingTimeMs:
                         Date.now() -
                         startedAt,
-                    providerErrors: {
-                        groq:
-                            groqError.message,
-                        ollama:
-                            ollamaError.message,
-                    },
+                    providerErrors:
+                        providerError
+                            .providerErrors ||
+                        {},
                 },
             };
-        }
     }
     const parsedModelResponse =
         parseModelResponse(

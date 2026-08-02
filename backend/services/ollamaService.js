@@ -9,6 +9,10 @@ import {
   buildFallbackSummary,
 } from "./responseValidator.js";
 
+import {
+  generateJsonWithProviders,
+} from "./aiProvider.js";
+
 /*
   RuralCare AI — Safe Ollama Service
 
@@ -228,73 +232,44 @@ export async function generateClinicalReasoning(
       triage: triageResult,
     });
 
-  const response =
-    await fetchWithTimeout(
-      `${OLLAMA_CONFIG.url}/api/generate`,
-      {
-        method: "POST",
+  const providerResult =
+    await generateJsonWithProviders({
+      prompt,
+      maxTokens: 500,
+      validateResult: ({ text }) => {
+        const normalizedResponse =
+          normalizeAIResponse(
+            extractJSON(text)
+          );
+        const responseValidation =
+          validateClinicalResponse(
+            normalizedResponse,
+            {
+              patient,
+              vitals,
+              symptoms,
+              triageResult,
+            }
+          );
+        if (!responseValidation.valid) {
+          throw new Error(
+            `Invalid clinical reasoning response: ${responseValidation.errors.join(" ")}`
+          );
+        }
+      },
+    });
 
-        headers: {
-          "Content-Type":
-            "application/json",
-
-          Accept:
-            "application/json",
-        },
-
-        body: JSON.stringify({
-          model:
-            OLLAMA_CONFIG.model,
-
-          prompt,
-
-          stream: false,
-
-          format: "json",
-
-          options: {
-            temperature: 0,
-
-            top_p: Math.min(
-              OLLAMA_CONFIG
-                ?.generationOptions
-                ?.topP ?? 0.8,
-              0.8
-            ),
-
-            seed: 42,
-          },
-        }),
-      }
-    );
-
-  if (!response.ok) {
-    const errorText =
-      await response.text();
-
-    throw new Error(
-      `Ollama generation failed with status ${response.status}: ${errorText}`
-    );
-  }
-
-  const data =
-    await response.json();
-
-  if (!data?.response) {
-    throw new Error(
-      "Ollama returned no generated content."
-    );
-  }
+  const data = providerResult.raw;
 
   let parsed;
 
   try {
     parsed = extractJSON(
-      data.response
+      providerResult.text
     );
   } catch (error) {
     console.warn(
-      "Ollama JSON parsing failed. Using deterministic fallback:",
+      "AI provider JSON parsing failed. Using deterministic fallback:",
       error.message
     );
 
@@ -323,7 +298,7 @@ export async function generateClinicalReasoning(
 
   if (!validation.valid) {
     console.warn(
-      "Unsafe Ollama response rejected:",
+      "Unsafe AI provider response rejected:",
       validation.errors
     );
 
@@ -345,13 +320,16 @@ export async function generateClinicalReasoning(
     ...normalized,
 
     source:
-      "validated-local-ai",
+      providerResult.provider === "groq"
+        ? "validated-cloud-ai"
+        : "validated-local-ai",
 
     metadata: {
-      provider: "ollama",
+      provider:
+        providerResult.provider,
 
       model:
-        OLLAMA_CONFIG.model,
+        providerResult.model,
 
       validated: true,
 

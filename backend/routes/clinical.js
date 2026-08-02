@@ -86,7 +86,7 @@ async function generateWithRetry(
       lastError = error;
 
       console.warn(
-        `Ollama attempt ${attempt}/${MAX_AI_ATTEMPTS} failed:`,
+        `AI provider attempt ${attempt}/${MAX_AI_ATTEMPTS} failed:`,
         error.message
       );
 
@@ -365,15 +365,20 @@ router.post(
             ),
         };
 
-        aiAvailable = true;
-        provider = "ollama";
+        aiAvailable =
+          reasoning?.metadata
+            ?.fallbackUsed !== true;
+        provider = aiAvailable
+          ? reasoning?.metadata
+              ?.provider || "unknown"
+          : "deterministic-fallback";
 
         aiMetadata = {
-          provider: "ollama",
+          provider,
 
           model:
             reasoning?.metadata?.model ||
-            "llama3.2",
+            null,
 
           attempts,
 
@@ -438,7 +443,7 @@ router.post(
         };
 
         console.error(
-          `[${requestId}] Ollama unavailable:`,
+          `[${requestId}] AI providers unavailable:`,
           error.message
         );
       }
