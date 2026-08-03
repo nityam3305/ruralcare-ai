@@ -1,4 +1,9 @@
 import { sendConversationTurn } from "../services/conversationApi";
+import { calculateWarnings } from "../services/assessmentWarnings";
+import {
+    formatSymptomsForAssessment,
+    mergeStructuredSymptoms,
+} from "../services/symptomState";
 import {
   useEffect,
   useMemo,
@@ -123,303 +128,10 @@ function makeStartingMessage(
     };
 }
 
-function normalizeConfidence(
-    value
-) {
-    const numeric = Number(value);
-
-    if (!Number.isFinite(numeric)) {
-        return 70;
-    }
-
-    return Math.min(
-        100,
-        Math.max(
-            0,
-            Math.round(numeric)
-        )
-    );
-}
-
-function mergeSymptoms(
-    previous,
-    incoming
-) {
-    const result = [
-        ...previous,
-    ];
-
-    for (const symptom of incoming) {
-        const name = String(
-            symptom?.name || ""
-        ).trim();
-
-        if (!name) {
-            continue;
-        }
-
-        const existingIndex =
-            result.findIndex(
-                (item) =>
-                    item.name.toLowerCase() ===
-                    name.toLowerCase()
-            );
-
-        const normalized = {
-            id:
-                existingIndex >= 0
-                    ? result[existingIndex].id
-                    : symptom.id ||
-                      createId("symptom"),
-
-            name,
-
-            confidence:
-                normalizeConfidence(
-                    symptom.confidence
-                ),
-
-            status:
-                symptom.status ===
-                    "confirmed"
-                    ? "confirmed"
-                    : "needs-verification",
-
-            evidence: String(
-                symptom.evidence || ""
-            ).trim(),
-        };
-
-        if (existingIndex >= 0) {
-            result[existingIndex] = {
-                ...result[existingIndex],
-                ...normalized,
-
-                confidence: Math.max(
-                    result[existingIndex]
-                        .confidence || 0,
-                    normalized.confidence
-                ),
-
-                status:
-                    result[existingIndex]
-                        .status ===
-                        "confirmed"
-                        ? "confirmed"
-                        : normalized.status,
-            };
-        } else {
-            result.push(normalized);
-        }
-    }
-
-    return result;
-}
-
-function calculateWarnings(
-    vitals,
-    symptoms
-) {
-    const warnings = [];
-
-    const oxygen = Number(
-        vitals.oxygen
-    );
-
-    const temperature = Number(
-        vitals.temperature
-    );
-
-    const heartRate = Number(
-        vitals.heartRate
-    );
-
-    const respiratoryRate =
-        Number(
-            vitals.respiratoryRate
-        );
-
-    if (
-        vitals.oxygen !== "" &&
-        Number.isFinite(oxygen) &&
-        oxygen < 90
-    ) {
-        warnings.push({
-            id: "critical-oxygen",
-
-            severity: "critical",
-
-            title:
-                "Critical oxygen warning",
-
-            reason: `SpO₂ is ${oxygen}%. Verify the measurement immediately.`,
-
-            rule:
-                "CRITICAL_LOW_OXYGEN",
-        });
-    } else if (
-        vitals.oxygen !== "" &&
-        Number.isFinite(oxygen) &&
-        oxygen < 94
-    ) {
-        warnings.push({
-            id: "urgent-oxygen",
-
-            severity: "urgent",
-
-            title:
-                "Reduced oxygen warning",
-
-            reason: `SpO₂ is ${oxygen}%. Repeat the measurement and continue prompt assessment.`,
-
-            rule:
-                "URGENT_LOW_OXYGEN",
-        });
-    }
-
-    if (
-        vitals.temperature !==
-        "" &&
-        Number.isFinite(
-            temperature
-        ) &&
-        temperature >= 40
-    ) {
-        warnings.push({
-            id: "critical-temperature",
-
-            severity: "critical",
-
-            title:
-                "Critical temperature warning",
-
-            reason: `Temperature is ${temperature}°C. Verify the measurement immediately.`,
-
-            rule:
-                "CRITICAL_VERY_HIGH_TEMPERATURE",
-        });
-    } else if (
-        vitals.temperature !==
-        "" &&
-        Number.isFinite(
-            temperature
-        ) &&
-        temperature >= 39
-    ) {
-        warnings.push({
-            id: "urgent-temperature",
-
-            severity: "urgent",
-
-            title:
-                "High temperature warning",
-
-            reason: `Temperature is ${temperature}°C and requires prompt review.`,
-
-            rule:
-                "URGENT_HIGH_TEMPERATURE",
-        });
-    }
-
-    if (
-        vitals.heartRate !== "" &&
-        Number.isFinite(
-            heartRate
-        ) &&
-        heartRate > 130
-    ) {
-        warnings.push({
-            id: "critical-heart-rate",
-
-            severity: "critical",
-
-            title:
-                "Critical heart-rate warning",
-
-            reason: `Heart rate is ${heartRate} bpm. Verify the measurement immediately.`,
-
-            rule:
-                "CRITICAL_HIGH_HEART_RATE",
-        });
-    }
-
-    if (
-        vitals.respiratoryRate !==
-        "" &&
-        Number.isFinite(
-            respiratoryRate
-        ) &&
-        respiratoryRate > 30
-    ) {
-        warnings.push({
-            id:
-                "critical-respiratory-rate",
-
-            severity: "critical",
-
-            title:
-                "Critical respiratory-rate warning",
-
-            reason: `Respiratory rate is ${respiratoryRate}/min. Verify the measurement immediately.`,
-
-            rule:
-                "CRITICAL_HIGH_RESPIRATORY_RATE",
-        });
-    }
-
-    const breathing =
-        symptoms.find((symptom) =>
-            symptom.name
-                .toLowerCase()
-                .includes("breathing")
-        );
-
-    if (breathing) {
-        warnings.push({
-            id:
-                "breathing-difficulty",
-
-            severity: "urgent",
-
-            title:
-                breathing.status ===
-                    "confirmed"
-                    ? "Breathing difficulty reported"
-                    : "Breathing symptom requires verification",
-
-            reason:
-                breathing.status ===
-                    "confirmed"
-                    ? "Breathing difficulty was confirmed and requires prompt assessment."
-                    : "Confirm whether breathing difficulty is currently present.",
-
-            rule:
-                "URGENT_BREATHING_DIFFICULTY",
-        });
-    }
-
-    return warnings;
-}
-
 function formatSymptomsForBackend(
     symptoms
 ) {
-    return symptoms.map(
-        (symptom) => ({
-            name: symptom.name,
-
-            confidence:
-                symptom.status ===
-                    "needs-verification"
-                    ? `${symptom.confidence}% — Verify`
-                    : `${symptom.confidence}% confidence`,
-
-            status: symptom.status,
-
-            evidence:
-                symptom.evidence || "",
-        })
-    );
+    return formatSymptomsForAssessment(symptoms);
 }
 
 export default function ClinicalAssessment() {
@@ -478,8 +190,9 @@ export default function ClinicalAssessment() {
         symptoms,
         setSymptoms,
     ] = useState(
-        previousDraft?.symptoms ||
-        []
+        formatSymptomsForAssessment(
+            previousDraft?.symptoms || []
+        )
     );
 
     const [
@@ -718,43 +431,21 @@ export default function ClinicalAssessment() {
                 assistantEntry,
             ]);
 
-            const extractedSymptoms =
-                Array.isArray(
-                    response.symptoms
-                )
-                    ? response.symptoms.map(
-                        (symptom) => ({
-                            name:
-                                symptom.name ||
-                                SYMPTOM_NAMES[symptom.id] ||
-                                symptom.id ||
-                                "Unknown symptom",
-
-                            confidence:
-                                typeof symptom.confidence ===
-                                    "number"
-                                    ? symptom.confidence <= 1
-                                        ? symptom.confidence * 100
-                                        : symptom.confidence
-                                    : 70,
-
-                            status:
-                                symptom.present === false
-                                    ? "needs-verification"
-                                    : "confirmed",
-
-                            evidence:
-                                symptom.evidence ||
-                                response.patientReplyEnglish ||
-                                patientMessage,
-                        })
-                    )
-                    : [];
+            const extractedSymptoms = Array.isArray(response.symptoms)
+                ? response.symptoms.map((symptom) => ({
+                    ...symptom,
+                    name:
+                        symptom.name ||
+                        SYMPTOM_NAMES[symptom.id] ||
+                        symptom.id,
+                }))
+                : [];
 
             setSymptoms((previous) =>
-                mergeSymptoms(
+                mergeStructuredSymptoms(
                     previous,
-                    extractedSymptoms
+                    extractedSymptoms,
+                    response.patientReplyEnglish || patientMessage
                 )
             );
 
@@ -894,14 +585,14 @@ export default function ClinicalAssessment() {
 
     function updateSymptomStatus(
         id,
-        status
+        displayStatus
     ) {
         setSymptoms((previous) =>
             previous.map((symptom) =>
                 symptom.id === id
                     ? {
                         ...symptom,
-                        status,
+                        displayStatus,
                     }
                     : symptom
             )
@@ -943,9 +634,17 @@ export default function ClinicalAssessment() {
 
                     name,
 
-                    confidence: 100,
+                    present: true,
 
-                    status: "confirmed",
+                    duration: null,
+
+                    severity: null,
+
+                    confidence: 1,
+
+                    attributes: {},
+
+                    displayStatus: "confirmed",
 
                     evidence:
                         "Added manually by nurse.",
@@ -1683,11 +1382,28 @@ export default function ClinicalAssessment() {
 
                                                     <p className="mt-1 text-xs text-slate-500">
                                                         Confidence:{" "}
-                                                        {
-                                                            symptom.confidence
-                                                        }
+                                                        {Math.round(
+                                                            symptom.confidence * 100
+                                                        )}
                                                         %
                                                     </p>
+
+                                                    <p className={`mt-1 text-xs font-semibold ${symptom.present === false
+                                                        ? "text-slate-500"
+                                                        : "text-emerald-700"
+                                                        }`}>
+                                                        {symptom.present === false
+                                                            ? "Patient denies this symptom"
+                                                            : "Patient reports this symptom"}
+                                                    </p>
+
+                                                    {(symptom.duration || symptom.severity) && (
+                                                        <p className="mt-1 text-xs text-slate-500">
+                                                            {[symptom.duration, symptom.severity]
+                                                                .filter(Boolean)
+                                                                .join(" · ")}
+                                                        </p>
+                                                    )}
 
                                                     {symptom.evidence && (
                                                         <p className="mt-1 text-xs italic text-slate-400">
@@ -1723,7 +1439,7 @@ export default function ClinicalAssessment() {
                                                             "confirmed"
                                                         )
                                                     }
-                                                    className={`flex-1 rounded-lg px-3 py-2 text-xs font-semibold ${symptom.status ===
+                                                    className={`flex-1 rounded-lg px-3 py-2 text-xs font-semibold ${symptom.displayStatus ===
                                                         "confirmed"
                                                         ? "bg-emerald-600 text-white"
                                                         : "border border-slate-200 text-slate-600"
@@ -1740,7 +1456,7 @@ export default function ClinicalAssessment() {
                                                             "needs-verification"
                                                         )
                                                     }
-                                                    className={`flex-1 rounded-lg px-3 py-2 text-xs font-semibold ${symptom.status ===
+                                                    className={`flex-1 rounded-lg px-3 py-2 text-xs font-semibold ${symptom.displayStatus ===
                                                         "needs-verification"
                                                         ? "bg-amber-500 text-white"
                                                         : "border border-slate-200 text-slate-600"
