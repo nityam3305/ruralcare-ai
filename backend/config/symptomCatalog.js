@@ -9,6 +9,16 @@ export const SYMPTOM_CATALOG = {
       "feeling feverish",
       "body feels hot",
       "hot body",
+      "તાવ",
+      "તાવ આવે",
+      "તાવ છે",
+      "તાવું",
+      "बुखार",
+      "bukhar",
+      "bukhaar",
+      "tav",
+      "taav",
+      "feverish",
     ],
 
     followUps: [
@@ -53,6 +63,15 @@ export const SYMPTOM_CATALOG = {
       "coughing",
       "dry cough",
       "wet cough",
+      "ઉધરસ",
+      "ઉધરાસ",
+      "ખાંસી",
+      "ખાસી",
+      "खांसी",
+      "khansi",
+      "khaansi",
+      "udhras",
+      "udharas",
     ],
 
     followUps: [
@@ -114,6 +133,13 @@ export const SYMPTOM_CATALOG = {
       "fatigue",
       "tired",
       "exhausted",
+      "નબળાઈ",
+      "નબળાઇ",
+      "અશક્તિ",
+      "कमजोरी",
+      "kamjori",
+      "nabadai",
+      "nabḷāī",
     ],
 
     followUps: [
@@ -177,6 +203,14 @@ export const SYMPTOM_CATALOG = {
       "cannot breathe",
       "can't breathe",
       "trouble breathing",
+      "શ્વાસ લેવામાં તકલીફ",
+      "શ્વાસ ચડે",
+      "શ્વાસની તકલીફ",
+      "સાંસ લેવામાં તકલીફ",
+      "सांस लेने में तकलीफ",
+      "saans lene mein taklif",
+      "saans chadhe",
+      "breathlessness",
     ],
 
     followUps: [
@@ -236,6 +270,11 @@ export const SYMPTOM_CATALOG = {
       "vomit",
       "throwing up",
       "threw up",
+      "ઉલટી",
+      "ઊલટી",
+      "ઉલ્ટી",
+      "उल्टी",
+      "ulti",
     ],
 
     followUps: [
@@ -295,6 +334,14 @@ export const SYMPTOM_CATALOG = {
       "loose motions",
       "loose stools",
       "watery stools",
+      "loose motion",
+      "ઝાડા",
+      "પાતળા ઝાડા",
+      "દસ્ત",
+      "दस्त",
+      "zada",
+      "jh ada",
+      "jhada",
     ],
 
     followUps: [
@@ -354,6 +401,11 @@ export const SYMPTOM_CATALOG = {
       "pain in chest",
       "chest pressure",
       "chest tightness",
+      "છાતીમાં દુખાવો",
+      "છાતી દુખે",
+      "सीने में दर्द",
+      "chhati ma dukhavo",
+      "chati dukhay",
     ],
 
     followUps: [
@@ -413,6 +465,12 @@ export const SYMPTOM_CATALOG = {
       "headache",
       "head pain",
       "pain in my head",
+      "માથાનો દુખાવો",
+      "માથું દુખે",
+      "માથામાં દુખાવો",
+      "सिर दर्द",
+      "matha ma dukhavo",
+      "mathu dukhay",
     ],
 
     followUps: [
@@ -471,6 +529,11 @@ export const SYMPTOM_CATALOG = {
       "dizzy",
       "lightheaded",
       "room spinning",
+      "ચક્કર",
+      "ચકકર",
+      "ચક્કર આવે",
+      "चक्कर",
+      "chakkar",
     ],
 
     followUps: [
@@ -518,6 +581,12 @@ export const SYMPTOM_CATALOG = {
       "stomach pain",
       "belly pain",
       "pain in stomach",
+      "પેટમાં દુખાવો",
+      "પેટ દુખે",
+      "પેટમાં દુખે",
+      "पेट दर्द",
+      "pet ma dukhavo",
+      "pet dukhay",
     ],
 
     followUps: [

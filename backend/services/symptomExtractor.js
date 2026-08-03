@@ -2,6 +2,11 @@ import {
   SYMPTOM_CATALOG,
 } from "../config/symptomCatalog.js";
 
+import {
+  normalizeClinicalText,
+  splitClinicalClauses,
+} from "../utils/textNormalizer.js";
+
 const NEGATION_PATTERNS = [
   "no",
   "not",
@@ -49,14 +54,6 @@ function cleanString(value) {
     : "";
 }
 
-function normalizeText(value) {
-  return cleanString(value)
-    .toLowerCase()
-    .replace(/[^\p{L}\p{N}\s'-]/gu, " ")
-    .replace(/\s+/g, " ")
-    .trim();
-}
-
 function escapeRegExp(value) {
   return value.replace(
     /[.*+?^${}()|[\]\\]/g,
@@ -69,7 +66,7 @@ function containsPhrase(
   phrase
 ) {
   const normalizedPhrase =
-    normalizeText(phrase);
+    normalizeClinicalText(phrase);
 
   if (!normalizedPhrase) {
     return false;
@@ -91,7 +88,7 @@ function findPhraseIndex(
   phrase
 ) {
   const normalizedPhrase =
-    normalizeText(phrase);
+    normalizeClinicalText(phrase);
 
   return text.indexOf(
     normalizedPhrase
@@ -102,6 +99,10 @@ function isNegated(
   text,
   alias
 ) {
+  if (containsPhrase(text, "not")) {
+    return true;
+  }
+
   const aliasIndex =
     findPhraseIndex(
       text,
@@ -546,7 +547,7 @@ export function extractSymptoms({
   existingSymptoms = [],
 }) {
   const normalizedMessage =
-    normalizeText(
+    normalizeClinicalText(
       patientMessage
     );
 
@@ -562,45 +563,27 @@ export function extractSymptoms({
     };
   }
 
-  const extractedSymptoms =
-    [];
+  const extractedById =
+    new Map();
 
-  for (
-    const catalogEntry of
-    Object.values(
-      SYMPTOM_CATALOG
-    )
-  ) {
-    const matchedAlias =
-      catalogEntry.aliases
-        .map(normalizeText)
-        .sort(
-          (first, second) =>
-            second.length -
-            first.length
-        )
-        .find(
-          (alias) =>
-            containsPhrase(
-              normalizedMessage,
-              alias
-            )
-        );
+  for (const clause of splitClinicalClauses(patientMessage)) {
+    for (const catalogEntry of Object.values(SYMPTOM_CATALOG)) {
+      const matchedAlias = catalogEntry.aliases
+        .map(normalizeClinicalText)
+        .sort((first, second) => second.length - first.length)
+        .find((alias) => containsPhrase(clause, alias));
 
-    if (!matchedAlias) {
-      continue;
-    }
+      if (!matchedAlias) continue;
 
-    extractedSymptoms.push(
-      createSymptom({
+      extractedById.set(catalogEntry.id, createSymptom({
         catalogEntry,
-        alias:
-          matchedAlias,
-        text:
-          normalizedMessage,
-      })
-    );
+        alias: matchedAlias,
+        text: clause,
+      }));
+    }
   }
+
+  const extractedSymptoms = Array.from(extractedById.values());
 
   const safeExistingSymptoms =
     Array.isArray(
@@ -618,6 +601,31 @@ export function extractSymptoms({
         extractedSymptoms
       ),
   };
+}
+
+/**
+ * Adds deterministic findings omitted by the model. An explicit model
+ * assertion always wins for the same catalog ID, especially a denial.
+ */
+export function augmentWithDeterministicSymptoms({
+  patientMessage,
+  symptoms = [],
+}) {
+  const result = Array.isArray(symptoms) ? symptoms.map((symptom) => ({
+    ...symptom,
+    attributes: { ...(symptom?.attributes || {}) },
+  })) : [];
+  const assertedIds = new Set(result.map((symptom) => symptom?.id).filter(Boolean));
+  const { extractedSymptoms } = extractSymptoms({ patientMessage });
+
+  for (const symptom of extractedSymptoms) {
+    if (!assertedIds.has(symptom.id)) {
+      result.push(symptom);
+      assertedIds.add(symptom.id);
+    }
+  }
+
+  return result;
 }
 
 export function findSymptomById(

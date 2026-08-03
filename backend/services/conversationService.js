@@ -4,6 +4,7 @@ import { getNextQuestion } from "./questionEngine.js";
 import { evaluateConversationCompletion } from "./completionEngine.js";
 import { evaluateRedFlags } from "./redFlagEngine.js";
 import { generateJsonWithProviders } from "./aiProvider.js";
+import { augmentWithDeterministicSymptoms } from "./symptomExtractor.js";
 import Groq from "groq-sdk";
 
 const DEFAULT_GROQ_MODEL = "llama-3.3-70b-versatile";
@@ -950,171 +951,6 @@ async function translateAssistantMessage({
     };
 }
 
-function addDeterministicSymptomMatches({
-    patientMessage,
-    symptoms,
-}) {
-    const text = cleanString(
-        patientMessage
-    ).toLowerCase();
-
-    const result = Array.isArray(symptoms)
-        ? [...symptoms]
-        : [];
-
-    const hasSymptom = (id) =>
-        result.some(
-            (symptom) => symptom?.id === id
-        );
-
-    const addSymptom = (
-        id,
-        name,
-        confidence = 0.99
-    ) => {
-        if (hasSymptom(id)) {
-            return;
-        }
-
-        result.push({
-            id,
-            name,
-            present: true,
-            duration: null,
-            severity: null,
-            confidence,
-            attributes: {},
-        });
-    };
-
-    if (
-        text.includes("તાવ") ||
-        text.includes("fever") ||
-        text.includes("बुखार") ||
-        text.includes("बुखार")
-    ) {
-        addSymptom(
-            "fever",
-            "Fever"
-        );
-    }
-
-    if (
-        text.includes("ઉધરસ") ||
-        text.includes("ખાંસી") ||
-        text.includes("cough") ||
-        text.includes("खांसी")
-    ) {
-        addSymptom(
-            "cough",
-            "Cough"
-        );
-    }
-
-    if (
-        text.includes("શ્વાસ") ||
-        text.includes("સાंस") ||
-        text.includes("breathing difficulty") ||
-        text.includes("shortness of breath")
-    ) {
-        addSymptom(
-            "breathingDifficulty",
-            "Breathing difficulty"
-        );
-    }
-
-    if (
-        text.includes("છાતી") ||
-        text.includes("સીने") ||
-        text.includes("chest pain")
-    ) {
-        addSymptom(
-            "chestPain",
-            "Chest pain"
-        );
-    }
-
-    if (
-        text.includes("ઉલ્ટી") ||
-        text.includes("vomit") ||
-        text.includes("उल्टी")
-    ) {
-        addSymptom(
-            "vomiting",
-            "Vomiting"
-        );
-    }
-
-    if (
-        text.includes("ઝાડા") ||
-        text.includes("diarrhea") ||
-        text.includes("दस्त")
-    ) {
-        addSymptom(
-            "diarrhea",
-            "Diarrhea"
-        );
-    }
-
-    if (
-        text.includes("નબળાઈ") ||
-        text.includes("અશક્તિ") ||
-        text.includes("weakness") ||
-        text.includes("कमजोरी")
-    ) {
-        addSymptom(
-            "weakness",
-            "Weakness"
-        );
-    }
-
-    if (
-        text.includes("માથાનો દુખાવો") ||
-        text.includes("માથું દુખે") ||
-        text.includes("માથામાં દુખાવો") ||
-        text.includes("headache") ||
-        text.includes("head pain") ||
-        text.includes("pain in my head")
-    ) {
-        addSymptom(
-            "headache",
-            "Headache"
-        );
-    }
-
-    if (
-        text.includes("ચક્કર") ||
-        text.includes("ચક્કર આવે") ||
-        text.includes("માથું ચક્કરાય") ||
-        text.includes("dizziness") ||
-        text.includes("dizzy") ||
-        text.includes("lightheaded") ||
-        text.includes("room spinning")
-    ) {
-        addSymptom(
-            "dizziness",
-            "Dizziness"
-        );
-    }
-
-    if (
-        text.includes("પેટમાં દુખાવો") ||
-        text.includes("પેટ દુખે") ||
-        text.includes("પેટમાં દુખે") ||
-        text.includes("abdominal pain") ||
-        text.includes("stomach pain") ||
-        text.includes("belly pain") ||
-        text.includes("pain in stomach")
-    ) {
-        addSymptom(
-            "abdominalPain",
-            "Abdominal pain"
-        );
-    }
-
-    return result;
-}
-
 const LOCALIZED_QUESTIONS = {
     Gujarati: {
         "system:completion":
@@ -1365,7 +1201,7 @@ export async function generateConversationTurn({
             parsedModelResponse
         );
     const extractedSymptoms =
-        addDeterministicSymptomMatches({
+        augmentWithDeterministicSymptoms({
             patientMessage:
                 cleanPatientMessage,
 
@@ -1587,13 +1423,15 @@ export async function createConversationFallback({
             conversation
         );
     const normalizedSymptoms =
-        addDeterministicSymptomMatches({
-            patientMessage,
-            symptoms:
-                normalizeExistingSymptoms(
-                    existingSymptoms
-                ),
-        });
+        mergeSymptoms(
+            normalizeExistingSymptoms(
+                existingSymptoms
+            ),
+            augmentWithDeterministicSymptoms({
+                patientMessage,
+                symptoms: [],
+            })
+        );
     const selectedLanguage =
         cleanString(language) ||
         cleanString(
