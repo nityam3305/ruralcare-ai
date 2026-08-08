@@ -11,6 +11,67 @@ export const SERVER_CONFIG = {
     "http://localhost:5173",
 };
 
+function readBoolean(value, fallback = false) {
+  if (typeof value !== "string") return fallback;
+  return value.trim().toLowerCase() === "true";
+}
+
+function readPositiveNumber(value, fallback) {
+  const number = Number(value);
+  return Number.isFinite(number) && number > 0 ? number : fallback;
+}
+
+function readRate(value, fallback) {
+  const number = Number(value);
+  return Number.isFinite(number)
+    ? Math.min(1, Math.max(0, number))
+    : fallback;
+}
+
+export const CONVERSATIONAL_INTERPRETER_CONFIG = {
+  enabled: readBoolean(
+    process.env.CONVERSATIONAL_INTERPRETER_SHADOW_ENABLED,
+    false
+  ),
+  timeoutMs: readPositiveNumber(
+    process.env.CONVERSATIONAL_INTERPRETER_SHADOW_TIMEOUT_MS,
+    8000
+  ),
+  sampleRate: readRate(
+    process.env.CONVERSATIONAL_INTERPRETER_SHADOW_SAMPLE_RATE,
+    0.01
+  ),
+  schemaVersion: 2,
+};
+
+export function resolveDevelopmentInterpreterEnabled({
+  nodeEnv,
+  developmentEnabled,
+  remoteDemoEnabled,
+}) {
+  const requested = readBoolean(developmentEnabled, false);
+  if (!requested) return false;
+  if (nodeEnv !== "production") return true;
+  return readBoolean(remoteDemoEnabled, false);
+}
+
+export const CONVERSATIONAL_INTERPRETER_DEVELOPMENT_CONFIG = {
+  enabled: resolveDevelopmentInterpreterEnabled({
+    nodeEnv: process.env.NODE_ENV,
+    developmentEnabled:
+      process.env.CONVERSATIONAL_INTERPRETER_DEVELOPMENT_ENABLED,
+    remoteDemoEnabled:
+      process.env.CONVERSATIONAL_INTERPRETER_REMOTE_DEMO_ENABLED,
+  }),
+  timeoutMs: readPositiveNumber(
+    process.env.CONVERSATIONAL_INTERPRETER_DEVELOPMENT_TIMEOUT_MS,
+    10000
+  ),
+  provider:
+    process.env.CONVERSATIONAL_INTERPRETER_DEVELOPMENT_PROVIDER ||
+    "groq",
+};
+
 export const OLLAMA_CONFIG = {
   url:
     process.env.OLLAMA_URL ||

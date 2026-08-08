@@ -6,7 +6,8 @@
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
-    "dev": "nodemon"
+    "dev": "nodemon",
+    "evaluate:interpreter:gujarati": "node evaluation/runConversationalInterpreterGujarati.js"
   },
   "dependencies": {
     "cors": "^2.8.6",

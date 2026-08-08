@@ -1,15 +1,93 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { createConversationFallback } from "./conversationService.js";
+import {
+  createConversationFallback,
+  generateDevelopmentInterpreterTurn,
+} from "./conversationService.js";
+import {
+  CONVERSATIONAL_INTERPRETER_DEVELOPMENT_CONFIG,
+  resolveDevelopmentInterpreterEnabled,
+} from "../config/constants.js";
 
-function fallbackTurn(patientMessage) {
+test("development interpreter integration defaults to disabled", () => {
+  assert.equal(CONVERSATIONAL_INTERPRETER_DEVELOPMENT_CONFIG.enabled, false);
+});
+
+test("development interpreter requires both opt-in flags in production", () => {
+  const enabled = (nodeEnv, developmentEnabled, remoteDemoEnabled) =>
+    resolveDevelopmentInterpreterEnabled({ nodeEnv, developmentEnabled, remoteDemoEnabled });
+
+  assert.equal(enabled("development", undefined, undefined), false);
+  assert.equal(enabled("development", "false", "true"), false);
+  assert.equal(enabled("development", "true", undefined), true);
+  assert.equal(enabled("test", "TRUE", "false"), true);
+
+  assert.equal(enabled("production", undefined, undefined), false);
+  assert.equal(enabled("production", "false", "false"), false);
+  assert.equal(enabled("production", "false", "true"), false);
+  assert.equal(enabled("production", "true", undefined), false);
+  assert.equal(enabled("production", "true", "false"), false);
+  assert.equal(enabled("production", "true", "true"), true);
+  assert.equal(enabled("production", " TRUE ", " TrUe "), true);
+});
+
+function v2Interpretation(overrides = {}) {
+  return {
+    schemaVersion: 2,
+    detectedLanguage: "Gujarati",
+    englishMeaning: "Patient information.",
+    interactionType: "new_information",
+    interactionSignals: {
+      answer: false, newInformation: true, correction: false, denial: false,
+      patientQuestion: false, confusion: false, questionEcho: false,
+      refusal: false, unknown: false,
+    },
+    questionReference: { questionKey: null, isEcho: false, answersQuestion: false },
+    questionAnswer: null,
+    symptomAssertions: [],
+    corrections: [],
+    unmappedFindings: [],
+    reply: { gujarati: "મોડેલ જવાબ વપરાશમાં ન લેવો.", english: "Do not display this model reply." },
+    needsClarification: false,
+    confidence: 0.95,
+    ...overrides,
+  };
+}
+
+function developmentInput(patientMessage, {
+  conversation = [], existingSymptoms = [], vitals = {},
+} = {}) {
+  return {
+    patient: { language: "Gujarati" }, language: "Gujarati", patientMessage,
+    conversation: [...conversation, {
+      role: "patient", content: patientMessage, id: `patient-${conversation.length + 1}`,
+      timestamp: "2026-08-08T10:00:00.000Z",
+    }],
+    existingSymptoms, vitals,
+  };
+}
+
+async function developmentTurn(input, interpretation, extra = {}) {
+  let calls = 0;
+  const result = await generateDevelopmentInterpreterTurn(input, {
+    interpreterCall: async () => {
+      calls += 1;
+      return { interpretation: structuredClone(interpretation), provider: "mock", model: "mock-v2" };
+    },
+    fallbackGenerator: async () => ({ fallback: true }),
+    ...extra,
+  });
+  return { result, calls };
+}
+
+function fallbackTurn(patientMessage, { existingSymptoms = [], messageId = "message-1", timestamp = "2026-08-04T10:00:00.000Z" } = {}) {
   return createConversationFallback({
     patient: { language: "Gujarati" },
     language: "Gujarati",
     patientMessage,
-    conversation: [],
-    existingSymptoms: [],
+    conversation: [{ role: "patient", content: patientMessage, id: messageId, timestamp }],
+    existingSymptoms,
     vitals: {},
   });
 }
@@ -22,6 +100,8 @@ test("deterministic Gujarati fallback returns stable fever ID and duration quest
     [{ id: "fever", present: true }],
   );
   assert.equal(result.questionKey, "symptom:fever:duration");
+  assert.equal(result.symptoms[0].evidence.assertionId, "message-1:fever:present");
+  assert.equal(result.symptoms[0].evidence.extractionMethod, "deterministic");
 });
 
 test("deterministic Gujarati fallback preserves per-clause fever and cough assertions", async () => {
@@ -33,4 +113,291 @@ test("deterministic Gujarati fallback preserves per-clause fever and cough asser
   assert.equal(assertions.fever, true);
   assert.equal(assertions.cough, false);
   assert.equal(result.questionKey, "symptom:fever:duration");
+});
+
+test("Gujarati corrections append evidence and update state in both directions", async () => {
+  const initial = await fallbackTurn("મને તાવ છે");
+  const denied = await fallbackTurn("હવે તાવ નથી", {
+    existingSymptoms: initial.symptoms,
+    messageId: "message-2",
+    timestamp: "2026-08-04T10:01:00.000Z",
+  });
+  assert.equal(denied.symptoms[0].present, false);
+  assert.equal(denied.symptoms[0].correctionCount, 1);
+
+  const presentAgain = await fallbackTurn("હવે ફરી તાવ છે", {
+    existingSymptoms: denied.symptoms,
+    messageId: "message-3",
+    timestamp: "2026-08-04T10:02:00.000Z",
+  });
+  assert.equal(presentAgain.symptoms[0].present, true);
+  assert.equal(presentAgain.symptoms[0].assertionHistory.length, 3);
+  assert.equal(presentAgain.symptoms[0].correctionCount, 2);
+});
+
+async function transcriptTurn(state, content) {
+  const messageId = `patient-${state.patientTurns + 1}`;
+  const patientMessage = { role: "patient", content, id: messageId, timestamp: `2026-08-05T10:0${state.patientTurns}:00.000Z` };
+  const conversation = [...state.conversation, patientMessage];
+  const result = await createConversationFallback({
+    patient: { language: "Gujarati" },
+    language: "Gujarati",
+    patientMessage: content,
+    conversation,
+    existingSymptoms: state.symptoms,
+    vitals: {},
+  });
+  const assistant = {
+    role: "assistant",
+    content: result.assistantMessage,
+    questionKey: result.questionKey,
+    questionType: result.questionType,
+  };
+  return {
+    patientTurns: state.patientTurns + 1,
+    conversation: [...conversation, assistant],
+    symptoms: result.symptoms,
+    result,
+  };
+}
+
+test("exact Gujarati correction and echo transcript preserves controller state after every turn", async () => {
+  let state = { patientTurns: 0, conversation: [], symptoms: [] };
+
+  state = await transcriptTurn(state, "મને તાવ છે");
+  assert.equal(state.symptoms[0].id, "fever");
+  assert.equal(state.symptoms[0].present, true);
+  assert.equal(state.result.questionKey, "symptom:fever:duration");
+
+  state = await transcriptTurn(state, "હવે તાવ નથી");
+  assert.equal(state.symptoms[0].present, false);
+  assert.equal(state.symptoms[0].duration, null);
+  assert.equal(state.result.questionKey, "general:additionalSymptoms");
+
+  const historyBeforeEcho = structuredClone(state.symptoms[0].assertionHistory);
+  state = await transcriptTurn(state, "તમને તાવ કેટલા દિવસથી છે?");
+  assert.equal(state.symptoms[0].present, false);
+  assert.equal(state.symptoms[0].duration, null);
+  assert.deepEqual(state.symptoms[0].assertionHistory, historyBeforeEcho);
+  assert.deepEqual(state.result.answeredInformation, []);
+  assert.equal(state.result.questionKey, "general:additionalSymptoms");
+  assert.match(state.result.assistantMessage, /જવાબ સમજાયો નથી/);
+
+  state = await transcriptTurn(state, "હવે ફરી તાવ છે");
+  assert.equal(state.symptoms[0].present, true);
+  assert.equal(state.symptoms[0].duration, null);
+  assert.equal(state.symptoms[0].severity, null);
+  assert.equal(state.result.questionKey, "symptom:fever:duration");
+  assert.equal(state.result.conversationComplete, false);
+});
+
+test("echo plus a valid Gujarati duration updates only duration", async () => {
+  const initial = await fallbackTurn("મને તાવ છે");
+  const result = await createConversationFallback({
+    patient: { language: "Gujarati" }, language: "Gujarati", vitals: {},
+    patientMessage: "કેટલા દિવસથી? ગઈકાલથી",
+    existingSymptoms: initial.symptoms,
+    conversation: [
+      { role: "assistant", content: "તમને તાવ કેટલા દિવસથી છે?", questionKey: "symptom:fever:duration" },
+      { role: "patient", content: "કેટલા દિવસથી? ગઈકાલથી", id: "message-2" },
+    ],
+  });
+  assert.equal(result.symptoms[0].duration, "since yesterday");
+  assert.deepEqual(result.answeredInformation, [{ symptomId: "fever", field: "duration", value: "since yesterday" }]);
+  assert.equal(result.symptoms[0].present, true);
+  assert.equal(result.questionKey, "symptom:fever:severity");
+});
+
+test("echo plus denial preserves correction and issues no obsolete duration clarification", async () => {
+  const initial = await fallbackTurn("મને તાવ છે");
+  const result = await createConversationFallback({
+    patient: { language: "Gujarati" }, language: "Gujarati", vitals: {},
+    patientMessage: "કેટલા દિવસથી? હવે તાવ નથી",
+    existingSymptoms: initial.symptoms,
+    conversation: [
+      { role: "assistant", content: "તમને તાવ કેટલા દિવસથી છે?", questionKey: "symptom:fever:duration" },
+      { role: "patient", content: "કેટલા દિવસથી? હવે તાવ નથી", id: "message-2" },
+    ],
+  });
+  assert.equal(result.symptoms[0].present, false);
+  assert.equal(result.symptoms[0].duration, null);
+  assert.equal(result.questionKey, "general:additionalSymptoms");
+  assert.doesNotMatch(result.assistantMessage, /જવાબ સમજાયો નથી/);
+});
+
+test("development v2 integration preserves the exact original fever transcript state", async () => {
+  let symptoms = [];
+  let conversation = [];
+  const turns = [
+    {
+      patient: "મને તાવ છે",
+      interpretation: v2Interpretation({
+        englishMeaning: "I have a fever.",
+        symptomAssertions: [{ symptomId: "fever", status: "present", duration: null, severity: null, attributes: { chills: null }, evidenceText: "મને તાવ છે" }],
+      }),
+      expectedPresent: true,
+      assistant: { content: "તમને તાવ કેટલા દિવસથી છે?", questionKey: "symptom:fever:duration" },
+    },
+    {
+      patient: "હવે તાવ નથી",
+      interpretation: v2Interpretation({
+        englishMeaning: "I no longer have a fever.", interactionType: "correction",
+        interactionSignals: { answer: false, newInformation: false, correction: true, denial: false, patientQuestion: false, confusion: false, questionEcho: false, refusal: false, unknown: false },
+        questionReference: { questionKey: "symptom:fever:duration", isEcho: false, answersQuestion: false },
+        symptomAssertions: [{ symptomId: "fever", status: "denied", duration: null, severity: null, attributes: { chills: null }, evidenceText: "હવે તાવ નથી" }],
+        corrections: [{ symptomId: "fever", from: "present", to: "denied", evidenceText: "હવે તાવ નથી" }],
+      }),
+      expectedPresent: false,
+      assistant: { content: "શું આના સિવાય તમને બીજી કોઈ તકલીફ કે બીમારી છે?", questionKey: "general:additionalSymptoms" },
+    },
+    {
+      patient: "તમને તાવ કેટલા દિવસથી છે?",
+      interpretation: v2Interpretation({
+        englishMeaning: "How many days have you had fever?", interactionType: "question_echo",
+        interactionSignals: { answer: false, newInformation: false, correction: false, denial: false, patientQuestion: false, confusion: false, questionEcho: true, refusal: false, unknown: false },
+        questionReference: { questionKey: "symptom:fever:duration", isEcho: true, answersQuestion: false },
+      }),
+      expectedPresent: false,
+      assistant: { content: "તમને કેટલો તાવ રહે છે: થોડો, મધ્યમ કે વધારે?", questionKey: "symptom:fever:severity" },
+    },
+    {
+      patient: "હવે ફરી તાવ છે",
+      interpretation: v2Interpretation({
+        englishMeaning: "The fever has returned.", interactionType: "correction",
+        interactionSignals: { answer: false, newInformation: false, correction: true, denial: false, patientQuestion: false, confusion: false, questionEcho: false, refusal: false, unknown: false },
+        questionReference: { questionKey: "symptom:fever:severity", isEcho: false, answersQuestion: false },
+        symptomAssertions: [{ symptomId: "fever", status: "present", duration: null, severity: null, attributes: { chills: null }, evidenceText: "હવે ફરી તાવ છે" }],
+        corrections: [{ symptomId: "fever", from: "denied", to: "present", evidenceText: "હવે ફરી તાવ છે" }],
+      }),
+      expectedPresent: true,
+    },
+  ];
+
+  for (const turn of turns) {
+    const input = developmentInput(turn.patient, { conversation, existingSymptoms: symptoms });
+    const { result, calls } = await developmentTurn(input, turn.interpretation);
+    assert.equal(calls, 1);
+    assert.notEqual(result.fallback, true);
+    symptoms = result.symptoms;
+    assert.equal(symptoms.find(({ id }) => id === "fever").present, turn.expectedPresent);
+    if (turn.patient.includes("કેટલા દિવસથી")) {
+      assert.equal(result.answeredInformation.length, 0);
+      assert.equal(symptoms.find(({ id }) => id === "fever").duration, null);
+    }
+    conversation = input.conversation;
+    if (turn.assistant) conversation.push({ role: "assistant", ...turn.assistant });
+  }
+  assert.equal(symptoms[0].assertionHistory.length, 3);
+  assert.equal(symptoms[0].correctionCount, 2);
+});
+
+test("development v2 keeps patient questions separate while deterministic engine asks next question", async () => {
+  const message = "મને ઉધરસ છે; શું દવા લેવી?";
+  const interpretation = v2Interpretation({
+    interactionType: "patient_question",
+    interactionSignals: { answer: false, newInformation: true, correction: false, denial: false, patientQuestion: true, confusion: false, questionEcho: false, refusal: false, unknown: false },
+    symptomAssertions: [{ symptomId: "cough", status: "present", duration: null, severity: null, attributes: { chills: null }, evidenceText: "મને ઉધરસ છે" }],
+  });
+  const { result } = await developmentTurn(developmentInput(message), interpretation);
+  assert.equal(result.questionKey, "symptom:cough:duration");
+  assert.match(result.assistantMessage, /^તમારો પ્રશ્ન નોંધ્યો છે\./);
+  assert.doesNotMatch(result.assistantMessage, /દવા લેવી/);
+});
+
+test("development v2 preserves unsupported urinary findings without triage influence", async () => {
+  const message = "પેશાબ કરતી વખતે બળતરા થાય છે";
+  const finding = {
+    category: "symptom", originalText: message,
+    englishMeaning: "There is burning during urination.",
+    reason: "no_supported_catalog_match", confidence: 0.9,
+  };
+  const { result } = await developmentTurn(developmentInput(message), v2Interpretation({
+    unmappedFindings: [finding],
+  }));
+  assert.deepEqual(result.symptoms, []);
+  assert.equal(result.redFlags.hasRedFlag, false);
+  assert.equal(result.unmappedFindings[0].originalText, message);
+  assert.equal(result.unmappedFindings[0].triageEligible, false);
+});
+
+test("development v2 preserves clause-level positive and negative evidence", async () => {
+  const message = "મને ચક્કર આવે છે પણ ઉલટી થતી નથી";
+  const { result } = await developmentTurn(developmentInput(message), v2Interpretation({
+    symptomAssertions: [
+      { symptomId: "dizziness", status: "present", duration: null, severity: null, attributes: { chills: null }, evidenceText: "ચક્કર આવે છે" },
+      { symptomId: "vomiting", status: "denied", duration: null, severity: null, attributes: { chills: null }, evidenceText: "ઉલટી થતી નથી" },
+    ],
+  }));
+  assert.deepEqual(Object.fromEntries(result.symptoms.map(({ id, present }) => [id, present])), {
+    dizziness: true, vomiting: false,
+  });
+  assert.equal(result.symptoms[1].evidence.originalText, "ઉલટી થતી નથી");
+  assert.equal(result.symptoms[1].evidence.extractionMethod, "model");
+});
+
+test("development v2 atomically falls back on provider failure, uncertainty, and answer conflicts", async () => {
+  const fallbackResult = { source: "existing-production-pipeline" };
+  const fallbackGenerator = async () => fallbackResult;
+  const failed = await generateDevelopmentInterpreterTurn(developmentInput("અલગ સંદેશ"), {
+    interpreterCall: async () => { throw new Error("provider failed"); },
+    fallbackGenerator,
+  });
+  assert.equal(failed, fallbackResult);
+
+  const uncertain = await developmentTurn(developmentInput("કદાચ ઉધરસ હશે"), v2Interpretation({
+    symptomAssertions: [{ symptomId: "cough", status: "uncertain", duration: null, severity: null, attributes: { chills: null }, evidenceText: "કદાચ ઉધરસ હશે" }],
+  }), { fallbackGenerator });
+  assert.equal(uncertain.result, fallbackResult);
+
+  const question = { role: "assistant", content: "તાવ કેટલો વધારે છે?", questionKey: "symptom:fever:severity" };
+  const conflictInput = developmentInput("વધારે છે", {
+    conversation: [question],
+    existingSymptoms: [{ id: "fever", present: true, duration: null, severity: null, attributes: {} }],
+  });
+  const conflict = v2Interpretation({
+    interactionType: "answer",
+    interactionSignals: { answer: true, newInformation: false, correction: false, denial: false, patientQuestion: false, confusion: false, questionEcho: false, refusal: false, unknown: false },
+    questionReference: { questionKey: question.questionKey, isEcho: false, answersQuestion: true },
+    questionAnswer: { questionKey: question.questionKey, answerType: "severity", value: "severe", evidenceText: "વધારે" },
+    symptomAssertions: [{ symptomId: "fever", status: "present", duration: null, severity: "mild", attributes: { chills: null }, evidenceText: "વધારે છે" }],
+  });
+  const conflicted = await developmentTurn(conflictInput, conflict, { fallbackGenerator });
+  assert.equal(conflicted.result, fallbackResult);
+});
+
+test("development v2 red flags and completion override every interpreter reply", async () => {
+  const red = await developmentTurn(
+    developmentInput("મને માથું દુખે છે", { vitals: { oxygen: 88 } }),
+    v2Interpretation({ symptomAssertions: [{ symptomId: "headache", status: "present", duration: null, severity: null, attributes: { chills: null }, evidenceText: "માથું દુખે છે" }] })
+  );
+  assert.equal(red.result.redFlags.interruptConversation, true);
+  assert.equal(red.result.questionKey, null);
+  assert.doesNotMatch(red.result.assistantMessage, /મોડેલ જવાબ|માહિતી નોંધાઈ/);
+
+  const additionalQuestion = { role: "assistant", content: "બીજી તકલીફ છે?", questionKey: "general:additionalSymptoms" };
+  const completionInput = developmentInput("ના", {
+    conversation: [additionalQuestion],
+    existingSymptoms: [{ id: "fever", present: true, duration: "2 days", severity: "mild", attributes: {} }],
+  });
+  const completion = v2Interpretation({
+    interactionType: "answer",
+    interactionSignals: { answer: true, newInformation: false, correction: false, denial: false, patientQuestion: false, confusion: false, questionEcho: false, refusal: false, unknown: false },
+    questionReference: { questionKey: additionalQuestion.questionKey, isEcho: false, answersQuestion: true },
+    questionAnswer: { questionKey: additionalQuestion.questionKey, answerType: "additional_symptoms", value: false, evidenceText: "ના" },
+  });
+  const completed = await developmentTurn(completionInput, completion);
+  assert.equal(completed.result.conversationComplete, true);
+  assert.equal(completed.result.questionKey, null);
+  assert.doesNotMatch(completed.result.assistantMessage, /મોડેલ જવાબ|સમજાયું/);
+});
+
+test("development v2 displayed deterministic question and stored key stay aligned", async () => {
+  const message = "મને તાવ છે";
+  const { result } = await developmentTurn(developmentInput(message), v2Interpretation({
+    symptomAssertions: [{ symptomId: "fever", status: "present", duration: null, severity: null, attributes: { chills: null }, evidenceText: message }],
+  }));
+  assert.equal(result.questionKey, "symptom:fever:duration");
+  assert.match(result.assistantMessage, /તમને તાવ કેટલા દિવસથી છે\?$/);
+  assert.match(result.assistantMessageEnglish, /How long have you had the fever\?$/);
+  assert.doesNotMatch(result.assistantMessage, /મોડેલ જવાબ વપરાશમાં ન લેવો/);
 });

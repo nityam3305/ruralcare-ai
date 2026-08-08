@@ -162,41 +162,6 @@ function getUnansweredFollowUps(
 }
 
 /*
- * Every required follow-up must be asked at least once.
- *
- * We intentionally do not use getUnansweredFollowUps() here,
- * because an AI-extracted or inferred value must not silently
- * cause a required deterministic question to be skipped.
- */
-function getUnaskedFollowUps({
-  assessment,
-  symptom,
-}) {
-  const followUps =
-    getSymptomFollowUps(
-      symptom.id
-    );
-
-  return followUps
-    .filter(
-      (followUp) =>
-        followUp.required !== false
-    )
-    .filter((followUp) => {
-      const questionKey =
-        buildSymptomQuestionKey(
-          symptom.id,
-          followUp.field
-        );
-
-      return !hasAskedQuestion(
-        assessment,
-        questionKey
-      );
-    });
-}
-
-/*
  * Repeat a required question only when:
  * 1. it has already been asked, and
  * 2. its field still has no meaningful answer.
@@ -405,30 +370,23 @@ export function getNextQuestion(
       )
     );
 
-  /*
-   * First ask each required symptom follow-up once.
-   */
+  /* A missing required field remains blocking even if it was asked before. */
   for (
     const symptom of
     presentSymptoms
   ) {
-    const unaskedFollowUps =
-      getUnaskedFollowUps({
-        assessment:
-          state,
-
-        symptom,
-      });
+    const unansweredFollowUps =
+      getUnansweredFollowUps(symptom);
 
     if (
-      unaskedFollowUps.length >
+      unansweredFollowUps.length >
       0
     ) {
       return buildSymptomQuestion({
         symptom,
 
         followUp:
-          unaskedFollowUps[0],
+          unansweredFollowUps[0],
       });
     }
   }
@@ -437,10 +395,28 @@ export function getNextQuestion(
    * Only move to a general question after every required
    * symptom follow-up has already been asked once.
    */
-  const generalQuestion =
+  let generalQuestion =
     getGeneralQuestion(
       state
     );
+
+  if (!generalQuestion) {
+    const firstGeneral = GENERAL_QUESTIONS.find(
+      (question) => question?.key && question?.question
+    );
+    if (firstGeneral) {
+      generalQuestion = {
+        questionKey: firstGeneral.key,
+        questionType: "general",
+        symptomId: null,
+        symptomName: null,
+        field: null,
+        required: false,
+        message: cleanString(firstGeneral.question),
+        blocking: false,
+      };
+    }
+  }
 
   if (generalQuestion) {
     return generalQuestion;

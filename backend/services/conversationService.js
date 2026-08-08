@@ -5,6 +5,13 @@ import { evaluateConversationCompletion } from "./completionEngine.js";
 import { evaluateRedFlags } from "./redFlagEngine.js";
 import { generateJsonWithProviders } from "./aiProvider.js";
 import { augmentWithDeterministicSymptoms } from "./symptomExtractor.js";
+import { applyEvidenceState, createEvidence } from "./symptomEvidence.js";
+import { runValidatedConversationInterpreter } from "./conversationalInterpreter.js";
+import {
+    analyzeQuestionEcho,
+    getPreviousQuestionTarget,
+    validateFieldAnswer,
+} from "./answerValidator.js";
 import Groq from "groq-sdk";
 
 const DEFAULT_GROQ_MODEL = "llama-3.3-70b-versatile";
@@ -157,6 +164,9 @@ function normalizeConversation(conversation) {
             questionKey:
                 cleanString(message.questionKey) ||
                 null,
+            messageId:
+                cleanString(message.messageId ?? message.id) ||
+                null,
             timestamp:
                 message.timestamp ??
                 null,
@@ -173,7 +183,7 @@ function normalizeExistingSymptoms(existingSymptoms) {
     }
     return existingSymptoms
         .filter(isObject)
-        .map((symptom) => ({
+        .map((symptom) => applyEvidenceState({
             ...symptom,
             id:
                 cleanString(
@@ -246,7 +256,7 @@ function mergeAttributes(existingAttributes, newAttributes) {
 
 function mergeOneSymptom(existingSymptom, newSymptom) {
     if (!existingSymptom) {
-        return {
+        return applyEvidenceState({
             ...newSymptom,
             present:
                 newSymptom.present !==
@@ -265,9 +275,9 @@ function mergeOneSymptom(existingSymptom, newSymptom) {
                         ...newSymptom.attributes,
                     }
                     : {},
-        };
+        });
     }
-    return {
+    const merged = {
         ...existingSymptom,
         ...newSymptom,
         id:
@@ -301,7 +311,30 @@ function mergeOneSymptom(existingSymptom, newSymptom) {
                 existingSymptom.attributes,
                 newSymptom.attributes
             ),
+        evidence: null,
+        assertionHistory: [],
     };
+    return applyEvidenceState(merged, [
+        ...(Array.isArray(existingSymptom.assertionHistory)
+            ? existingSymptom.assertionHistory
+            : []),
+        ...(Array.isArray(newSymptom.assertionHistory)
+            ? newSymptom.assertionHistory
+            : newSymptom.evidence ? [newSymptom.evidence] : []),
+    ]);
+}
+
+function getPatientMessageContext(conversation, patientMessage) {
+    for (let index = conversation.length - 1; index >= 0; index -= 1) {
+        const message = conversation[index];
+        if (message.role === "patient" && message.content === patientMessage) {
+            return {
+                messageId: message.messageId,
+                timestamp: message.timestamp,
+            };
+        }
+    }
+    return { messageId: null, timestamp: null };
 }
 
 function mergeSymptoms(existingSymptoms, extractedSymptoms) {
@@ -639,75 +672,28 @@ async function callOllama(prompt) {
     }
 }
 
-function getLastAssistantQuestion(conversation) {
-    for (
-        let index =
-            conversation.length -
-            1;
-        index >= 0;
-        index -= 1
-    ) {
-        const message =
-            conversation[index];
-        if (
-            message.role ===
-            "assistant" &&
-            cleanString(
-                message.questionKey
-            )
-        ) {
-            return message;
-        }
-    }
-    return null;
-}
-
 function applyAnswerToPreviousQuestion({
     symptoms,
     conversation,
     answeredInformation,
+    patientText,
+    echoOnly = false,
 }) {
-    const lastQuestion =
-        getLastAssistantQuestion(
-            conversation
-        );
+    const target = getPreviousQuestionTarget(conversation);
+    const symptomId = target?.symptomId;
+    const field = target?.field;
     if (
-        !lastQuestion
-            ?.questionKey
-    ) {
-        return symptoms;
-    }
-    const parts =
-        lastQuestion.questionKey
-            .split(":")
-            .filter(Boolean);
-
-    let symptomId = null;
-    let field = null;
-
-    if (
-        parts.length >= 3 &&
-        parts[0] === "symptom"
-    ) {
-        symptomId = parts[1];
-        field = parts
-            .slice(2)
-            .join(":");
-    } else if (
-        parts.length >= 2
-    ) {
-        symptomId = parts[0];
-        field = parts
-            .slice(1)
-            .join(":");
-    }
-    if (
+        echoOnly ||
         !symptomId ||
         !field ||
         symptomId ===
         "general"
     ) {
-        return symptoms;
+        return { symptoms, answerAccepted: false, target };
+    }
+    const targetSymptom = symptoms.find((symptom) => symptom.id === symptomId);
+    if (targetSymptom?.present === false) {
+        return { symptoms, answerAccepted: false, target, targetDenied: true };
     }
     const information =
         Array.isArray(
@@ -736,25 +722,19 @@ function applyAnswerToPreviousQuestion({
                 );
             }
         );
-    if (
-        !matchingAnswer ||
-        typeof matchingAnswer ===
-        "string"
-    ) {
-        return symptoms;
+    const modelValue = matchingAnswer && typeof matchingAnswer !== "string"
+        ? matchingAnswer.value ?? matchingAnswer.answer ?? null
+        : null;
+    const validation = validateFieldAnswer({
+        field,
+        patientText,
+        modelValue,
+    });
+    if (!validation.valid) {
+        return { symptoms, answerAccepted: false, target };
     }
-    const answerValue =
-        matchingAnswer.value ??
-        matchingAnswer.answer ??
-        null;
-    if (
-        answerValue === null ||
-        answerValue === undefined ||
-        answerValue === ""
-    ) {
-        return symptoms;
-    }
-    return symptoms.map(
+    const answerValue = validation.value;
+    const updatedSymptoms = symptoms.map(
         (symptom) => {
             if (
                 symptom.id !==
@@ -796,6 +776,49 @@ function applyAnswerToPreviousQuestion({
             };
         }
     );
+    return { symptoms: updatedSymptoms, answerAccepted: true, acceptedValue: answerValue, target };
+}
+
+function preserveOriginalDeterministicEvidence(symptoms, originalText, normalizedText) {
+    return symptoms.map((symptom) => {
+        if (symptom?.evidence?.extractionMethod !== "deterministic") return symptom;
+        const evidence = createEvidence({
+            symptomId: symptom.id,
+            present: symptom.present,
+            origin: "patient",
+            extractionMethod: "deterministic",
+            originalText,
+            normalizedText,
+            messageId: symptom.evidence.messageId,
+            timestamp: symptom.evidence.timestamp,
+            confidence: symptom.evidence.confidence,
+        });
+        return applyEvidenceState({ ...symptom, evidence: null, assertionHistory: [] }, evidence);
+    });
+}
+
+function sanitizeExtractedClinicalFields(symptom) {
+    const duration = validateFieldAnswer({ field: "duration", patientText: symptom.duration });
+    const severity = validateFieldAnswer({ field: "severity", patientText: symptom.severity });
+    const attributes = {};
+    for (const [field, value] of Object.entries(symptom.attributes || {})) {
+        const validation = validateFieldAnswer({ field, patientText: value });
+        if (validation.valid) attributes[field] = validation.value;
+    }
+    return {
+        ...symptom,
+        duration: duration.valid ? duration.value : null,
+        severity: severity.valid ? severity.value : null,
+        attributes,
+    };
+}
+
+function clarificationMessage(message, language) {
+    if (!message) return message;
+    if (cleanString(language) === "Gujarati") {
+        return `માફ કરશો, જવાબ સમજાયો નથી. ${message}`;
+    }
+    return `Sorry, I could not understand that answer. ${message}`;
 }
 
 function createAssistantMessage({
@@ -1105,6 +1128,11 @@ export async function generateConversationTurn({
         cleanString(
             patientMessage
         );
+    const messageContext =
+        getPatientMessageContext(
+            normalizedConversation,
+            cleanPatientMessage
+        );
     const selectedLanguage =
         cleanString(language) ||
         cleanString(
@@ -1115,6 +1143,21 @@ export async function generateConversationTurn({
         throw new Error(
             "A patient message is required to generate a conversation turn."
         );
+    }
+    const echoAnalysis = analyzeQuestionEcho({
+        patientMessage: cleanPatientMessage,
+        conversation: normalizedConversation,
+    });
+    const clinicalPatientText = echoAnalysis.residualText;
+    if (echoAnalysis.echoOnly) {
+        return createConversationFallback({
+            patient: safePatient,
+            vitals: safeVitals,
+            conversation: normalizedConversation,
+            existingSymptoms: normalizedSymptoms,
+            patientMessage: cleanPatientMessage,
+            language: selectedLanguage,
+        });
     }
     const prompt =
         buildConversationPrompt({
@@ -1127,7 +1170,7 @@ export async function generateConversationTurn({
             existingSymptoms:
                 normalizedSymptoms,
             patientMessage:
-                cleanPatientMessage,
+                clinicalPatientText,
             language:
                 selectedLanguage,
         });
@@ -1200,21 +1243,41 @@ export async function generateConversationTurn({
         validateConversationResponse(
             parsedModelResponse
         );
-    const extractedSymptoms =
+    const modelSymptoms =
+        validatedResponse.symptoms.map((symptom) =>
+            applyEvidenceState(
+                { ...sanitizeExtractedClinicalFields(symptom), source: "model" },
+                createEvidence({
+                    symptomId: symptom.id,
+                    present: symptom.present,
+                    origin: "patient",
+                    extractionMethod: "model",
+                    originalText: cleanPatientMessage,
+                    messageId: messageContext.messageId,
+                    timestamp: messageContext.timestamp,
+                    confidence: symptom.confidence,
+                })
+            )
+        );
+    const extractedSymptoms = preserveOriginalDeterministicEvidence(
         augmentWithDeterministicSymptoms({
             patientMessage:
-                cleanPatientMessage,
+                clinicalPatientText,
 
-            symptoms:
-                validatedResponse.symptoms,
-        });
+            symptoms: modelSymptoms,
+            messageId: messageContext.messageId,
+            timestamp: messageContext.timestamp,
+        }),
+        cleanPatientMessage,
+        clinicalPatientText
+    );
 
     let mergedSymptoms =
         mergeSymptoms(
             normalizedSymptoms,
             extractedSymptoms
         );
-    mergedSymptoms =
+    const answerApplication =
         applyAnswerToPreviousQuestion({
             symptoms:
                 mergedSymptoms,
@@ -1223,7 +1286,10 @@ export async function generateConversationTurn({
             answeredInformation:
                 validatedResponse
                     .answeredInformation,
+            patientText:
+                clinicalPatientText,
         });
+    mergedSymptoms = answerApplication.symptoms;
     const redFlagResult =
         evaluateRedFlags({
             symptoms:
@@ -1235,6 +1301,8 @@ export async function generateConversationTurn({
         evaluateConversationCompletion({
             symptoms:
                 mergedSymptoms,
+            conversation:
+                normalizedConversation,
         });
     let nextQuestion =
         null;
@@ -1266,9 +1334,7 @@ export async function generateConversationTurn({
         redFlagResult
             .interruptConversation ||
         completionResult
-            .conversationComplete ||
-        nextQuestion ===
-        null;
+            .conversationComplete;
     const assistantMessage =
         createAssistantMessage({
             redFlagResult,
@@ -1328,6 +1394,16 @@ export async function generateConversationTurn({
         };
     }
 
+    const shouldClarify = Boolean(
+        nextQuestion &&
+        answerApplication.target?.field &&
+        !answerApplication.answerAccepted &&
+        !answerApplication.targetDenied
+    );
+    if (shouldClarify) {
+        finalAssistantMessage = clarificationMessage(finalAssistantMessage, preferredLanguage);
+    }
+
     return {
         detectedLanguage,
 
@@ -1361,8 +1437,13 @@ export async function generateConversationTurn({
         symptoms:
             mergedSymptoms,
         answeredInformation:
-            validatedResponse
-                .answeredInformation,
+            answerApplication.answerAccepted
+                ? [{
+                    symptomId: answerApplication.target.symptomId,
+                    field: answerApplication.target.field,
+                    value: answerApplication.acceptedValue,
+                }]
+                : [],
         conversationComplete,
         completion: {
             ...completionResult,
@@ -1399,6 +1480,256 @@ export async function generateConversationTurn({
     };
 }
 
+function interpreterQuestionTarget(questionKey) {
+    if (questionKey === "general:additionalSymptoms") {
+        return { symptomId: null, field: "additionalSymptoms" };
+    }
+    const parts = cleanString(questionKey).split(":");
+    if (parts.length < 3 || parts[0] !== "symptom") return null;
+    return { symptomId: parts[1], field: parts.slice(2).join(":") };
+}
+
+function assertInterpreterTurnConsistency(interpretation, existingSymptoms) {
+    for (const assertion of interpretation.symptomAssertions) {
+        if (!["present", "denied"].includes(assertion.status)) {
+            const error = new Error("Uncertain interpreter assertions cannot enter clinical symptom state.");
+            error.code = "INTERPRETER_NON_CLINICAL_ASSERTION";
+            throw error;
+        }
+    }
+    const answer = interpretation.questionAnswer;
+    if (!answer) return;
+    const target = interpreterQuestionTarget(answer.questionKey);
+    if (!target || !target.symptomId) return;
+    const assertion = interpretation.symptomAssertions.find(
+        ({ symptomId }) => symptomId === target.symptomId
+    );
+    if (!assertion) {
+        const exists = existingSymptoms.some(({ id }) => id === target.symptomId);
+        if (!exists) {
+            const error = new Error("The interpreter answered a question for a missing symptom.");
+            error.code = "INTERPRETER_ANSWER_TARGET_MISSING";
+            throw error;
+        }
+        return;
+    }
+    const assertedValue = target.field === "duration"
+        ? assertion.duration
+        : target.field === "severity"
+            ? assertion.severity
+            : assertion.attributes?.[target.field];
+    if (assertedValue !== null && assertedValue !== undefined &&
+        !Object.is(assertedValue, answer.value)) {
+        const error = new Error("The interpreter answer conflicts with its symptom assertion.");
+        error.code = "INTERPRETER_ANSWER_ASSERTION_CONFLICT";
+        throw error;
+    }
+}
+
+function interpreterAcknowledgement(interactionType, language) {
+    if (cleanString(language).toLowerCase() !== "gujarati") {
+        return interactionType === "patient_question"
+            ? "Your question has been noted."
+            : "Understood.";
+    }
+    return ({
+        answer: "સમજાયું.",
+        new_information: "સમજાયું, માહિતી નોંધાઈ છે.",
+        correction: "ઠીક છે, સુધારો નોંધ્યો છે.",
+        denial: "સમજાયું, આ તકલીફ નથી.",
+        patient_question: "તમારો પ્રશ્ન નોંધ્યો છે.",
+        confusion: "કોઈ વાંધો નહીં.",
+        question_echo: "હા, હું એ જ માહિતી પૂછું છું.",
+        refusal: "ઠીક છે.",
+        unknown: "સમજાયું.",
+    })[interactionType] || "સમજાયું.";
+}
+
+function joinAssistantParts(...parts) {
+    return parts.map(cleanString).filter(Boolean).join(" ");
+}
+
+function convertInterpreterAssertions({ interpretation, messageContext }) {
+    return interpretation.symptomAssertions.map((assertion) =>
+        applyEvidenceState({
+            id: assertion.symptomId,
+            present: assertion.status === "present",
+            duration: assertion.duration,
+            severity: assertion.severity,
+            confidence: interpretation.confidence,
+            attributes: isObject(assertion.attributes) ? { ...assertion.attributes } : {},
+            source: "conversational-interpreter-v2",
+        }, createEvidence({
+            symptomId: assertion.symptomId,
+            present: assertion.status === "present",
+            origin: "patient",
+            extractionMethod: "model",
+            originalText: assertion.evidenceText,
+            messageId: messageContext.messageId,
+            timestamp: messageContext.timestamp,
+            confidence: interpretation.confidence,
+        }))
+    );
+}
+
+export async function generateDevelopmentInterpreterTurn(input, {
+    interpreterCall = runValidatedConversationInterpreter,
+    fallbackGenerator = generateConversationTurn,
+    timeoutMs = 10000,
+    provider = "groq",
+} = {}) {
+    try {
+        const startedAt = Date.now();
+        const safePatient = isObject(input.patient) ? input.patient : {};
+        const safeVitals = isObject(input.vitals) ? input.vitals : {};
+        const normalizedConversation = normalizeConversation(input.conversation);
+        const normalizedSymptoms = normalizeExistingSymptoms(input.existingSymptoms);
+        const cleanPatientMessage = cleanString(input.patientMessage);
+        const selectedLanguage = cleanString(input.language) ||
+            cleanString(safePatient.language) || "English";
+        const messageContext = getPatientMessageContext(
+            normalizedConversation,
+            cleanPatientMessage
+        );
+        const interpreterResult = await interpreterCall({
+            input: {
+                ...input,
+                conversation: normalizedConversation,
+                existingSymptoms: normalizedSymptoms,
+                patientMessage: cleanPatientMessage,
+            },
+            timeoutMs,
+            provider,
+        });
+        const interpretation = interpreterResult.interpretation;
+        assertInterpreterTurnConsistency(interpretation, normalizedSymptoms);
+
+        const convertedAssertions = convertInterpreterAssertions({
+            interpretation,
+            messageContext,
+        });
+        let mergedSymptoms = mergeSymptoms(normalizedSymptoms, convertedAssertions);
+        const answer = interpretation.questionAnswer;
+        let answeredInformation = [];
+        if (answer) {
+            const target = interpreterQuestionTarget(answer.questionKey);
+            if (target?.symptomId) {
+                const answerApplication = applyAnswerToPreviousQuestion({
+                    symptoms: mergedSymptoms,
+                    conversation: normalizedConversation,
+                    answeredInformation: [{
+                        symptomId: target.symptomId,
+                        field: target.field,
+                        value: answer.value,
+                    }],
+                    patientText: answer.evidenceText,
+                });
+                if (!answerApplication.answerAccepted) {
+                    const error = new Error("The validated interpreter answer could not be applied atomically.");
+                    error.code = "INTERPRETER_ANSWER_APPLICATION_FAILED";
+                    throw error;
+                }
+                mergedSymptoms = answerApplication.symptoms;
+                answeredInformation = [{
+                    symptomId: target.symptomId,
+                    field: target.field,
+                    value: answerApplication.acceptedValue,
+                }];
+            } else if (answer.questionKey === "general:additionalSymptoms") {
+                answeredInformation = [{
+                    symptomId: null,
+                    field: "additionalSymptoms",
+                    value: answer.value,
+                }];
+            }
+        }
+
+        const redFlagResult = evaluateRedFlags({ symptoms: mergedSymptoms, vitals: safeVitals });
+        const completionResult = evaluateConversationCompletion({
+            symptoms: mergedSymptoms,
+            conversation: normalizedConversation,
+        });
+        let nextQuestion = null;
+        if (!redFlagResult.interruptConversation && !completionResult.conversationComplete) {
+            nextQuestion = getNextQuestion({
+                patient: safePatient,
+                vitals: safeVitals,
+                symptoms: mergedSymptoms,
+                conversation: normalizedConversation,
+                patientMessage: cleanPatientMessage,
+            });
+        }
+        const conversationComplete = redFlagResult.interruptConversation ||
+            completionResult.conversationComplete;
+        const deterministicEnglish = createAssistantMessage({
+            redFlagResult,
+            completionResult: { ...completionResult, conversationComplete },
+            nextQuestion,
+        });
+        let assistantMessage;
+        let assistantMessageEnglish;
+        if (redFlagResult.interruptConversation || completionResult.conversationComplete) {
+            const systemKey = redFlagResult.interruptConversation
+                ? "system:red_flag"
+                : "system:completion";
+            assistantMessage = getDeterministicLocalizedQuestion({
+                questionKey: systemKey,
+                language: selectedLanguage,
+                englishMessage: deterministicEnglish,
+            }) || deterministicEnglish;
+            assistantMessageEnglish = deterministicEnglish;
+        } else {
+            const localizedQuestion = getDeterministicLocalizedQuestion({
+                questionKey: nextQuestion?.questionKey,
+                language: selectedLanguage,
+                englishMessage: nextQuestion?.message,
+            }) || nextQuestion?.message || "";
+            assistantMessage = joinAssistantParts(
+                interpreterAcknowledgement(interpretation.interactionType, selectedLanguage),
+                localizedQuestion
+            );
+            assistantMessageEnglish = joinAssistantParts(
+                interpreterAcknowledgement(interpretation.interactionType, "English"),
+                nextQuestion?.message
+            );
+        }
+        return {
+            detectedLanguage: interpretation.detectedLanguage,
+            responseLanguage: selectedLanguage,
+            assistantMessage,
+            assistantMessageEnglish,
+            questionKey: conversationComplete ? null : nextQuestion?.questionKey ?? null,
+            questionType: conversationComplete ? null : nextQuestion?.questionType ?? null,
+            patientReplyEnglish: interpretation.englishMeaning,
+            symptoms: mergedSymptoms,
+            answeredInformation,
+            conversationComplete,
+            completion: { ...completionResult, conversationComplete },
+            redFlags: redFlagResult,
+            requiresNurseReview: redFlagResult.hasRedFlag,
+            unmappedFindings: interpretation.unmappedFindings.map((finding) => ({
+                ...finding,
+                reviewOnly: true,
+                triageEligible: false,
+                source: "conversational-interpreter-v2",
+            })),
+            metadata: {
+                model: interpreterResult.model || null,
+                processingTimeMs: Date.now() - startedAt,
+                source: "conversational-interpreter-v2-development",
+                provider: interpreterResult.provider || provider,
+                schemaVersion: 2,
+                fallbackUsed: false,
+                language: selectedLanguage,
+                detectedLanguage: interpretation.detectedLanguage,
+                responseLanguage: selectedLanguage,
+            },
+        };
+    } catch {
+        return fallbackGenerator(input);
+    }
+}
+
 /**
  * Deterministic fallback used when Ollama is unavailable.
  */
@@ -1422,16 +1753,40 @@ export async function createConversationFallback({
         normalizeConversation(
             conversation
         );
-    const normalizedSymptoms =
+    const messageContext =
+        getPatientMessageContext(
+            normalizedConversation,
+            cleanString(patientMessage)
+        );
+    const echoAnalysis = analyzeQuestionEcho({
+        patientMessage,
+        conversation: normalizedConversation,
+    });
+    const clinicalPatientText = echoAnalysis.residualText;
+    let normalizedSymptoms =
         mergeSymptoms(
             normalizeExistingSymptoms(
                 existingSymptoms
             ),
-            augmentWithDeterministicSymptoms({
-                patientMessage,
+            echoAnalysis.echoOnly ? [] : preserveOriginalDeterministicEvidence(
+              augmentWithDeterministicSymptoms({
+                patientMessage: clinicalPatientText,
                 symptoms: [],
-            })
+                messageId: messageContext.messageId,
+                timestamp: messageContext.timestamp,
+              }),
+              cleanString(patientMessage),
+              clinicalPatientText
+            )
         );
+    const answerApplication = applyAnswerToPreviousQuestion({
+        symptoms: normalizedSymptoms,
+        conversation: normalizedConversation,
+        answeredInformation: [],
+        patientText: clinicalPatientText,
+        echoOnly: echoAnalysis.echoOnly,
+    });
+    normalizedSymptoms = answerApplication.symptoms;
     const selectedLanguage =
         cleanString(language) ||
         cleanString(
@@ -1449,6 +1804,8 @@ export async function createConversationFallback({
         evaluateConversationCompletion({
             symptoms:
                 normalizedSymptoms,
+            conversation:
+                normalizedConversation,
         });
     let nextQuestion =
         null;
@@ -1480,9 +1837,7 @@ export async function createConversationFallback({
         redFlagResult
             .interruptConversation ||
         completionResult
-            .conversationComplete ||
-        nextQuestion ===
-        null;
+            .conversationComplete;
     const assistantMessage =
         createAssistantMessage({
             redFlagResult,
@@ -1530,6 +1885,17 @@ export async function createConversationFallback({
         };
     }
 
+    const shouldClarify = Boolean(
+        nextQuestion &&
+        (echoAnalysis.echoOnly ||
+          (answerApplication.target?.field &&
+           !answerApplication.answerAccepted &&
+           !answerApplication.targetDenied))
+    );
+    if (shouldClarify) {
+        finalAssistantMessage = clarificationMessage(finalAssistantMessage, selectedLanguage);
+    }
+
     return {
         detectedLanguage:
             selectedLanguage,
@@ -1565,7 +1931,13 @@ export async function createConversationFallback({
         symptoms:
             normalizedSymptoms,
         answeredInformation:
-            [],
+            answerApplication.answerAccepted
+                ? [{
+                    symptomId: answerApplication.target.symptomId,
+                    field: answerApplication.target.field,
+                    value: answerApplication.acceptedValue,
+                }]
+                : [],
         conversationComplete,
         completion: {
             ...completionResult,

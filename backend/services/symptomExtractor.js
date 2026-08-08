@@ -6,6 +6,7 @@ import {
   normalizeClinicalText,
   splitClinicalClauses,
 } from "../utils/textNormalizer.js";
+import { applyEvidenceState, createEvidence } from "./symptomEvidence.js";
 
 const NEGATION_PATTERNS = [
   "no",
@@ -381,6 +382,9 @@ function createSymptom({
   catalogEntry,
   alias,
   text,
+  originalText,
+  messageId,
+  timestamp,
 }) {
   const negated =
     isNegated(
@@ -400,7 +404,7 @@ function createSymptom({
       text
     );
 
-  return {
+  const symptom = {
     id:
       catalogEntry.id,
 
@@ -424,10 +428,21 @@ function createSymptom({
 
     verified: false,
 
-    source: "patient",
+    source: "deterministic",
 
     attributes,
   };
+  return applyEvidenceState(symptom, createEvidence({
+    symptomId: symptom.id,
+    present: symptom.present,
+    origin: "patient",
+    extractionMethod: "deterministic",
+    originalText,
+    normalizedText: normalizeClinicalText(originalText),
+    messageId,
+    timestamp,
+    confidence: symptom.confidence,
+  }));
 }
 
 function mergeSymptoms(
@@ -545,6 +560,8 @@ function mergeSymptoms(
 export function extractSymptoms({
   patientMessage,
   existingSymptoms = [],
+  messageId = null,
+  timestamp = null,
 }) {
   const normalizedMessage =
     normalizeClinicalText(
@@ -579,6 +596,9 @@ export function extractSymptoms({
         catalogEntry,
         alias: matchedAlias,
         text: clause,
+        originalText: patientMessage,
+        messageId,
+        timestamp,
       }));
     }
   }
@@ -610,13 +630,15 @@ export function extractSymptoms({
 export function augmentWithDeterministicSymptoms({
   patientMessage,
   symptoms = [],
+  messageId = null,
+  timestamp = null,
 }) {
   const result = Array.isArray(symptoms) ? symptoms.map((symptom) => ({
     ...symptom,
     attributes: { ...(symptom?.attributes || {}) },
   })) : [];
   const assertedIds = new Set(result.map((symptom) => symptom?.id).filter(Boolean));
-  const { extractedSymptoms } = extractSymptoms({ patientMessage });
+  const { extractedSymptoms } = extractSymptoms({ patientMessage, messageId, timestamp });
 
   for (const symptom of extractedSymptoms) {
     if (!assertedIds.has(symptom.id)) {

@@ -33,6 +33,9 @@ function normalizeConversation(
 
   return conversation
     .map((message) => ({
+      id:
+        cleanString(message?.id) || null,
+
       role:
         message?.role === "assistant"
           ? "assistant"
@@ -122,6 +125,22 @@ function normalizeSymptoms(
         )
           ? symptom.attributes
           : {},
+
+      source:
+        cleanString(symptom.source) || null,
+
+      evidence:
+        symptom.evidence ?? null,
+
+      assertionHistory:
+        Array.isArray(symptom.assertionHistory)
+          ? symptom.assertionHistory
+          : [],
+
+      correctionCount:
+        Number.isInteger(symptom.correctionCount)
+          ? symptom.correctionCount
+          : 0,
     }))
     .filter(
       (symptom) =>

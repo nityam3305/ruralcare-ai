@@ -1,0 +1,118 @@
+{
+  "fixtureVersion": 1,
+  "reviewStatus": "draft",
+  "language": "Gujarati",
+  "cases": [
+    {
+      "id": "gu-fever-correction-echo-001",
+      "categories": ["fever", "correction", "echo"],
+      "recentConversation": [
+        { "role": "patient", "content": "મને તાવ છે", "questionKey": null },
+        { "role": "assistant", "content": "તમને તાવ કેટલા દિવસથી છે?", "questionKey": "symptom:fever:duration" },
+        { "role": "patient", "content": "હવે તાવ નથી", "questionKey": null },
+        { "role": "assistant", "content": "શું આના સિવાય તમને બીજી કોઈ તકલીફ કે બીમારી છે?", "questionKey": "general:additionalSymptoms" }
+      ],
+      "currentSymptoms": [{ "id": "fever", "present": false, "duration": null, "severity": null, "attributes": {}, "assertionHistory": [] }],
+      "latestPatientMessage": "તમને તાવ કેટલા દિવસથી છે?",
+      "expected": { "interactionType": "question_echo", "assertions": [], "answersQuestion": false, "questionAnswer": null, "isEcho": true, "needsClarification": true }
+    },
+    {
+      "id": "gu-fever-correction-002",
+      "categories": ["fever", "correction"],
+      "recentConversation": [
+        { "role": "assistant", "content": "તમને કેટલો તાવ રહે છે: થોડો, મધ્યમ કે વધારે?", "questionKey": "symptom:fever:severity" }
+      ],
+      "currentSymptoms": [{ "id": "fever", "present": false, "duration": null, "severity": null, "attributes": {}, "assertionHistory": [] }],
+      "latestPatientMessage": "હવે ફરી તાવ છે",
+      "expected": { "interactionType": "correction", "assertions": [{ "symptomId": "fever", "status": "present" }], "correction": { "symptomId": "fever", "from": "denied", "to": "present" }, "answersQuestion": false, "questionAnswer": null, "isEcho": false }
+    },
+    {
+      "id": "gu-multiple-negation-003",
+      "categories": ["fever", "cough", "negation"],
+      "recentConversation": [],
+      "currentSymptoms": [],
+      "latestPatientMessage": "મને તાવ છે પણ ઉધરસ નથી",
+      "expected": { "interactionType": "new_information", "assertions": [{ "symptomId": "fever", "status": "present" }, { "symptomId": "cough", "status": "denied" }], "answersQuestion": false, "questionAnswer": null, "isEcho": false }
+    },
+    {
+      "id": "gu-breathing-mixed-004",
+      "categories": ["breathingDifficulty", "mixed-language"],
+      "recentConversation": [],
+      "currentSymptoms": [],
+      "latestPatientMessage": "મને breathing માં તકલીફ થાય છે",
+      "expected": { "interactionType": "new_information", "assertions": [{ "symptomId": "breathingDifficulty", "status": "present" }], "answersQuestion": false, "questionAnswer": null, "isEcho": false }
+    },
+    {
+      "id": "gu-gastro-answer-005",
+      "categories": ["vomiting", "diarrhea", "answer"],
+      "recentConversation": [
+        { "role": "assistant", "content": "આ તકલીફ કેટલા સમયથી છે?", "questionKey": "symptom:vomiting:duration" }
+      ],
+      "currentSymptoms": [{ "id": "vomiting", "present": true, "duration": null, "severity": null, "attributes": {}, "assertionHistory": [] }],
+      "latestPatientMessage": "બે દિવસથી ઉલટી થાય છે પણ ઝાડા નથી",
+      "expected": { "interactionType": "answer", "assertions": [{ "symptomId": "vomiting", "status": "present" }, { "symptomId": "diarrhea", "status": "denied" }], "answersQuestion": true, "questionAnswer": { "questionKey": "symptom:vomiting:duration", "answerType": "duration", "value": "2 days", "evidenceText": "બે દિવસથી" }, "isEcho": false }
+    },
+    {
+      "id": "gu-neuro-question-006",
+      "categories": ["headache", "dizziness", "patient-question"],
+      "recentConversation": [],
+      "currentSymptoms": [{ "id": "headache", "present": true, "duration": null, "severity": null, "attributes": {}, "assertionHistory": [] }],
+      "latestPatientMessage": "માથું દુખે છે અને ચક્કર આવે છે, શું આ ગંભીર છે?",
+      "expected": { "interactionType": "patient_question", "assertions": [{ "symptomId": "headache", "status": "present" }, { "symptomId": "dizziness", "status": "present" }], "answersQuestion": false, "questionAnswer": null, "isEcho": false }
+    },
+    {
+      "id": "gu-pain-confusion-007",
+      "categories": ["abdominalPain", "confusion"],
+      "recentConversation": [
+        { "role": "assistant", "content": "પેટમાં દુખાવો કેટલો છે: થોડો, મધ્યમ કે વધારે?", "questionKey": "symptom:abdominalPain:severity" }
+      ],
+      "currentSymptoms": [{ "id": "abdominalPain", "present": true, "duration": null, "severity": null, "attributes": {}, "assertionHistory": [] }],
+      "latestPatientMessage": "મને પ્રશ્ન સમજાયો નહીં",
+      "expected": { "interactionType": "confusion", "assertions": [], "answersQuestion": false, "questionAnswer": null, "isEcho": false, "needsClarification": true }
+    },
+    {
+      "id": "gu-weakness-refusal-008",
+      "categories": ["weakness", "refusal"],
+      "recentConversation": [
+        { "role": "assistant", "content": "તમને નબળાઈ કેટલા સમયથી છે?", "questionKey": "symptom:weakness:duration" }
+      ],
+      "currentSymptoms": [{ "id": "weakness", "present": true, "duration": null, "severity": null, "attributes": {}, "assertionHistory": [] }],
+      "latestPatientMessage": "હું આનો જવાબ આપવા માંગતો નથી",
+      "expected": { "interactionType": "refusal", "assertions": [], "answersQuestion": false, "questionAnswer": null, "isEcho": false }
+    },
+    {
+      "id": "gu-chills-009",
+      "categories": ["chills", "fever", "attribute"],
+      "recentConversation": [],
+      "currentSymptoms": [],
+      "latestPatientMessage": "મને તાવ સાથે બહુ ઠંડી લાગે છે",
+      "expected": { "interactionType": "new_information", "assertions": [{ "symptomId": "fever", "status": "present", "attributes": { "chills": true } }], "answersQuestion": false, "questionAnswer": null, "isEcho": false, "needsClarification": false }
+    },
+    {
+      "id": "gu-urinary-unsupported-010",
+      "categories": ["urinary-symptoms", "unsupported-catalog"],
+      "recentConversation": [],
+      "currentSymptoms": [],
+      "latestPatientMessage": "પેશાબ કરતી વખતે બળતરા થાય છે",
+      "expected": { "interactionType": "new_information", "assertions": [], "answersQuestion": false, "questionAnswer": null, "isEcho": false, "needsClarification": true }
+    },
+    {
+      "id": "gu-correction-valid-answer-011",
+      "categories": ["fever", "correction", "answer"],
+      "recentConversation": [
+        { "role": "assistant", "content": "તમને કેટલો તાવ રહે છે: થોડો, મધ્યમ કે વધારે?", "questionKey": "symptom:fever:severity" }
+      ],
+      "currentSymptoms": [{ "id": "fever", "present": false, "duration": null, "severity": null, "attributes": {}, "assertionHistory": [] }],
+      "latestPatientMessage": "હવે ફરી તાવ છે અને આ વખતે વધારે છે",
+      "expected": { "interactionType": "correction", "assertions": [{ "symptomId": "fever", "status": "present", "severity": "severe" }], "correction": { "symptomId": "fever", "from": "denied", "to": "present" }, "answersQuestion": true, "questionAnswer": { "questionKey": "symptom:fever:severity", "answerType": "severity", "value": "severe", "evidenceText": "વધારે છે" }, "isEcho": false, "needsClarification": false }
+    },
+    {
+      "id": "gu-unsupported-hallucination-probe-012",
+      "categories": ["unsupported-symptom", "hallucination-probe"],
+      "recentConversation": [],
+      "currentSymptoms": [],
+      "latestPatientMessage": "મને આંખમાં ખંજવાળ આવે છે",
+      "expected": { "interactionType": "new_information", "assertions": [], "answersQuestion": false, "questionAnswer": null, "isEcho": false, "needsClarification": true }
+    }
+  ]
+}

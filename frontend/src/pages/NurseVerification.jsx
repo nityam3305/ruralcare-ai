@@ -33,6 +33,9 @@ function NurseVerification() {
 
   const patient = assessmentData.patient || {};
   const symptoms = assessmentData.symptoms || [];
+  const unmappedFindings = Array.isArray(assessmentData.unmappedFindings)
+    ? assessmentData.unmappedFindings
+    : [];
   const vitals = assessmentData.vitals || {};
 
   const handleContinue = () => {
@@ -277,6 +280,19 @@ function NurseVerification() {
                   <p className="mt-2 text-sm text-slate-500">
                     AI confidence: {symptom.confidence}
                   </p>
+
+                  <p className="mt-2 text-xs font-semibold text-slate-600">
+                    {symptom.present === false ? "Denied" : "Present"}
+                    {symptom.evidence?.origin && (
+                      <> · {symptom.evidence.origin}/{symptom.evidence.extractionMethod}</>
+                    )}
+                  </p>
+
+                  {symptom.correctionCount > 0 && (
+                    <p className="mt-1 text-xs text-amber-700">
+                      {symptom.correctionCount} correction{symptom.correctionCount === 1 ? "" : "s"} recorded
+                    </p>
+                  )}
                 </div>
               ))
             ) : (
@@ -300,6 +316,38 @@ function NurseVerification() {
             </div>
           )}
         </div>
+
+        {unmappedFindings.length > 0 && (
+          <div className="mt-6 rounded-3xl border border-amber-200 bg-amber-50 p-6 shadow-sm">
+            <div className="flex items-center gap-3">
+              <AlertCircle className="h-6 w-6 text-amber-700" />
+              <div>
+                <h2 className="text-xl font-bold text-amber-950">
+                  Unmapped Patient Findings
+                </h2>
+                <p className="mt-1 text-sm text-amber-800">
+                  Review these patient-reported findings manually. They were not used for deterministic triage.
+                </p>
+              </div>
+            </div>
+
+            <div className="mt-5 grid gap-3 md:grid-cols-2">
+              {unmappedFindings.map((finding, index) => (
+                <div
+                  key={`${finding.category || "finding"}-${index}-${finding.originalText || ""}`}
+                  className="rounded-2xl border border-amber-200 bg-white p-4"
+                >
+                  <p className="font-semibold text-slate-900">
+                    {finding.originalText || "Unspecified patient finding"}
+                  </p>
+                  <p className="mt-2 text-xs font-semibold uppercase tracking-wide text-amber-700">
+                    Nurse review only · Not used for triage
+                  </p>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
 
         {/* Notice */}
         <div className="mt-6 flex gap-4 rounded-3xl border border-blue-100 bg-blue-50 p-6">

@@ -71,7 +71,7 @@ test("answered fever duration and severity advance to general:additionalSymptoms
   assert.equal(nextQuestion?.questionKey, "general:additionalSymptoms");
 });
 
-test("question keys older than six visible messages are not selected again", () => {
+test("missing required fields reopen when keys are older than six visible messages", () => {
   const conversation = [
     patient("મને તાવ છે"),
     assistant("symptom:fever:duration"),
@@ -97,8 +97,29 @@ test("question keys older than six visible messages are not selected again", () 
       symptoms: [symptom("fever")],
       conversation,
     })?.questionKey,
-    "general:additionalSymptoms",
+    "symptom:fever:duration",
   );
+});
+
+test("a denied-to-present correction reopens still-missing fever follow-ups", () => {
+  const nextQuestion = getNextQuestion({
+    symptoms: [symptom("fever", { present: true })],
+    conversation: [
+      assistant("symptom:fever:duration"),
+      patient("હવે તાવ નથી"),
+      assistant("general:additionalSymptoms"),
+      patient("હવે ફરી તાવ છે"),
+    ],
+  });
+  assert.equal(nextQuestion?.questionKey, "symptom:fever:duration");
+});
+
+test("an unresolved general question can be repeated", () => {
+  const nextQuestion = getNextQuestion({
+    symptoms: [symptom("fever", { duration: "2 days", severity: "mild" })],
+    conversation: [assistant("general:additionalSymptoms"), patient("અસ્પષ્ટ જવાબ")],
+  });
+  assert.equal(nextQuestion?.questionKey, "general:additionalSymptoms");
 });
 
 test("present/denied corrections change which symptoms receive follow-ups", () => {

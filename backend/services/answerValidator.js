@@ -1,0 +1,167 @@
+import { normalizeClinicalText } from "../utils/textNormalizer.js";
+
+const NUMBER_WORDS = new Map([
+  ["zero", 0], ["one", 1], ["two", 2], ["three", 3], ["four", 4],
+  ["five", 5], ["six", 6], ["seven", 7], ["eight", 8], ["nine", 9], ["ten", 10],
+  ["શૂન્ય", 0], ["એક", 1], ["બે", 2], ["ત્રણ", 3], ["ચાર", 4],
+  ["પાંચ", 5], ["છ", 6], ["સાત", 7], ["આઠ", 8], ["નવ", 9], ["દસ", 10],
+]);
+
+const QUESTION_CUES = new Set([
+  "what", "when", "where", "which", "how", "is", "are", "do", "does", "did",
+  "કેટલા", "કેટલી", "કેટલું", "કેટલો", "શું", "ક્યાં", "ક્યારે",
+]);
+
+const BOOLEAN_FIELDS = new Set([
+  "blood", "walkingDifficulty", "atRest", "radiation", "suddenOnset", "fainting",
+]);
+
+function clean(value) {
+  return typeof value === "string" ? value.trim() : "";
+}
+
+function normalizedWords(value) {
+  return normalizeClinicalText(value)
+    .replace(/\|/g, " ")
+    .split(/\s+/)
+    .filter(Boolean);
+}
+
+function questionLike(words) {
+  return words.some((word) => QUESTION_CUES.has(word));
+}
+
+function removeQuestionClause(message, question) {
+  const messageClauses = normalizeClinicalText(message).split("|").map((part) => part.trim()).filter(Boolean);
+  const questionWords = new Set(normalizedWords(question));
+  let detected = false;
+  const residual = messageClauses.filter((clause) => {
+    const words = normalizedWords(clause).filter(
+      (word) => !["તમે", "પૂછ્યું", "you", "asked", "said"].includes(word)
+    );
+    if (!questionLike(words) || words.length < 2) return true;
+    const overlap = words.filter((word) => questionWords.has(word)).length;
+    const coverage = overlap / words.length;
+    const questionCoverage = overlap / Math.max(questionWords.size, 1);
+    const matches = overlap >= 2 && (coverage >= 0.8 || questionCoverage >= 0.8);
+    if (matches) detected = true;
+    return !matches;
+  });
+  return { detected, residualText: residual.join(" | ").trim() };
+}
+
+export function analyzeQuestionEcho({ patientMessage, conversation = [] }) {
+  const originalText = clean(patientMessage);
+  if (!originalText) {
+    return { echoDetected: false, echoOnly: false, residualText: "", matchedQuestionKey: null };
+  }
+
+  for (let index = conversation.length - 1; index >= 0; index -= 1) {
+    const message = conversation[index];
+    if (message?.role !== "assistant" || !clean(message.content)) continue;
+    const result = removeQuestionClause(originalText, message.content);
+    if (result.detected) {
+      return {
+        echoDetected: true,
+        echoOnly: !result.residualText,
+        residualText: result.residualText,
+        matchedQuestionKey: clean(message.questionKey) || null,
+      };
+    }
+  }
+
+  return { echoDetected: false, echoOnly: false, residualText: originalText, matchedQuestionKey: null };
+}
+
+function numberValue(token) {
+  if (/^\d+$/.test(token)) return Number(token);
+  return NUMBER_WORDS.get(token) ?? null;
+}
+
+function normalizedNumberText(text) {
+  return normalizedWords(text).map((word) => {
+    const value = numberValue(word);
+    return value === null ? word : String(value);
+  }).join(" ");
+}
+
+function validateDuration(value) {
+  const normalized = normalizedNumberText(value);
+  const relative = [
+    [/(?:^|\s)(?:ગઈકાલથી|ગઇકાલથી|yesterday)(?:\s|$)/, "since yesterday"],
+    [/(?:^|\s)(?:આજથી|today)(?:\s|$)/, "since today"],
+    [/(?:^|\s)(?:ગઈ રાતથી|ગઇ રાતથી|last night)(?:\s|$)/, "since last night"],
+    [/(?:^|\s)(?:આ સવારથી|this morning)(?:\s|$)/, "since this morning"],
+  ];
+  for (const [pattern, canonical] of relative) {
+    if (pattern.test(normalized)) return canonical;
+  }
+  const match = normalized.match(/(?:^|\s)(\d+)\s*(minutes?|hours?|days?|weeks?|months?|years?)(?:\s*(?:થી|for|since))?(?:\s|$)/i);
+  if (!match) return null;
+  const count = Number(match[1]);
+  if (!Number.isFinite(count) || count < 0) return null;
+  const singular = match[2].toLowerCase().replace(/s$/, "");
+  return `${count} ${singular}${count === 1 ? "" : "s"}`;
+}
+
+function validateSeverity(value) {
+  const normalized = normalizeClinicalText(String(value));
+  for (const severity of ["mild", "moderate", "severe"]) {
+    if (normalizedWords(normalized).includes(severity)) return severity;
+  }
+  return null;
+}
+
+function validateBoolean(value) {
+  if (value === true || value === false) return value;
+  const normalized = normalizeClinicalText(String(value)).replace(/\|/g, " ").trim();
+  if (/^(?:yes|હા|હા છે|છે)$/.test(normalized)) return true;
+  if (/^(?:not|no|નથી|નહિ|નહીં|ના)$/.test(normalized)) return false;
+  return null;
+}
+
+function validateFrequency(value) {
+  const normalized = normalizedNumberText(value);
+  const match = normalized.match(/(?:^|\s)(\d+)\s*(?:વાર|times?|episodes?)(?:\s|$)/i);
+  if (match) return Number(match[1]);
+  const supported = new Map([["once", 1], ["twice", 2], ["એકવાર", 1], ["બે વાર", 2]]);
+  for (const [phrase, count] of supported) {
+    if (normalized.includes(phrase)) return count;
+  }
+  return null;
+}
+
+export function validateFieldAnswer({ field, patientText, modelValue = null }) {
+  const candidates = [patientText, modelValue].filter((value, index, values) =>
+    value !== null && value !== undefined && value !== "" && values.indexOf(value) === index
+  );
+  for (const candidate of candidates) {
+    let value = null;
+    if (field === "duration") value = validateDuration(candidate);
+    else if (field === "severity") value = validateSeverity(candidate);
+    else if (field === "frequency") value = validateFrequency(candidate);
+    else if (BOOLEAN_FIELDS.has(field)) value = validateBoolean(candidate);
+    else if (field === "type") {
+      const normalized = normalizeClinicalText(String(candidate));
+      if (/\b(?:dry|સૂકી)\b/.test(normalized)) value = "dry";
+      else if (/\b(?:productive|wet|mucus|phlegm|કફ)\b/.test(normalized)) value = "productive";
+    } else if (typeof candidate === "string" && candidate.trim()) {
+      value = candidate.trim();
+    }
+    if (value !== null) return { valid: true, value };
+  }
+  return { valid: false, value: null };
+}
+
+export function getPreviousQuestionTarget(conversation = []) {
+  for (let index = conversation.length - 1; index >= 0; index -= 1) {
+    const key = clean(conversation[index]?.questionKey);
+    if (!key) continue;
+    const parts = key.split(":");
+    if (parts[0] === "symptom" && parts.length >= 3) {
+      return { questionKey: key, symptomId: parts[1], field: parts.slice(2).join(":") };
+    }
+    return { questionKey: key, symptomId: null, field: null };
+  }
+  return null;
+}

@@ -7,6 +7,7 @@ import {
   getPresentSymptoms,
   normalizeAssessment,
 } from "./stateEngine.js";
+import { normalizeClinicalText } from "../utils/textNormalizer.js";
 
 function cleanString(value) {
   return typeof value === "string"
@@ -95,9 +96,8 @@ function getLastPatientMessage(
 function normalizePatientReply(
   value
 ) {
-  return cleanString(value)
-    .toLowerCase()
-    .replace(/[.,!?।]/g, "")
+  return normalizeClinicalText(value)
+    .replace(/\|/g, " ")
     .replace(/\s+/g, " ")
     .trim();
 }
@@ -131,6 +131,10 @@ function patientDeniedAdditionalSymptoms(
     /^i have no other symptoms$/,
     /^i don't have any other symptoms$/,
     /^i do not have any other symptoms$/,
+    /^not$/,
+    /^બીજું કાંઈ not$/,
+    /^બીજું કંઈ not$/,
+    /^બીજી કોઈ તકલીફ not$/,
 
     /^ના$/,
     /^નહીં$/,

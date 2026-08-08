@@ -1,7 +1,9 @@
 import { sendConversationTurn } from "../services/conversationApi";
 import { calculateWarnings } from "../services/assessmentWarnings";
 import {
+    createNurseSymptom,
     formatSymptomsForAssessment,
+    getEvidenceText,
     mergeStructuredSymptoms,
 } from "../services/symptomState";
 import {
@@ -134,6 +136,25 @@ function formatSymptomsForBackend(
     return formatSymptomsForAssessment(symptoms);
 }
 
+function mergeNurseReviewFindings(previous = [], incoming = []) {
+    const findings = new Map();
+    for (const finding of [...previous, ...(Array.isArray(incoming) ? incoming : [])]) {
+        if (!finding || typeof finding !== "object") continue;
+        const originalText = typeof finding.originalText === "string"
+            ? finding.originalText.trim()
+            : "";
+        if (!originalText) continue;
+        const key = `${finding.category || "finding"}:${originalText.normalize("NFKC").toLowerCase()}`;
+        findings.set(key, {
+            ...finding,
+            originalText,
+            reviewOnly: true,
+            triageEligible: false,
+        });
+    }
+    return Array.from(findings.values());
+}
+
 export default function ClinicalAssessment() {
     const navigate = useNavigate();
     const location = useLocation();
@@ -193,6 +214,13 @@ export default function ClinicalAssessment() {
         formatSymptomsForAssessment(
             previousDraft?.symptoms || []
         )
+    );
+
+    const [
+        unmappedFindings,
+        setUnmappedFindings,
+    ] = useState(
+        mergeNurseReviewFindings(previousDraft?.unmappedFindings || [])
     );
 
     const [
@@ -285,12 +313,14 @@ export default function ClinicalAssessment() {
                 vitals,
                 symptoms,
                 conversation,
+                unmappedFindings,
             })
         );
     }, [
         conversation,
         patient,
         symptoms,
+        unmappedFindings,
         vitals,
     ]);
 
@@ -351,6 +381,8 @@ export default function ClinicalAssessment() {
 
         const patientEntry = {
             id: createId("patient"),
+
+            timestamp: new Date().toISOString(),
 
             role: "patient",
 
@@ -447,6 +479,10 @@ export default function ClinicalAssessment() {
                     extractedSymptoms,
                     response.patientReplyEnglish || patientMessage
                 )
+            );
+
+            setUnmappedFindings((previous) =>
+                mergeNurseReviewFindings(previous, response.unmappedFindings)
             );
 
             setConversationComplete(
@@ -624,31 +660,12 @@ export default function ClinicalAssessment() {
             );
 
         if (!alreadyExists) {
+            const symptomId = createId("symptom");
+            const messageId = createId("nurse");
+            const timestamp = new Date().toISOString();
             setSymptoms((previous) => [
                 ...previous,
-
-                {
-                    id: createId(
-                        "symptom"
-                    ),
-
-                    name,
-
-                    present: true,
-
-                    duration: null,
-
-                    severity: null,
-
-                    confidence: 1,
-
-                    attributes: {},
-
-                    displayStatus: "confirmed",
-
-                    evidence:
-                        "Added manually by nurse.",
-                },
+                createNurseSymptom({ name, symptomId, messageId, timestamp }),
             ]);
         }
 
@@ -664,6 +681,8 @@ export default function ClinicalAssessment() {
         ]);
 
         setSymptoms([]);
+
+        setUnmappedFindings([]);
 
         setConversationComplete(
             false
@@ -725,7 +744,8 @@ export default function ClinicalAssessment() {
         }
 
         if (
-            symptoms.length === 0
+            symptoms.length === 0 &&
+            unmappedFindings.length === 0
         ) {
             setValidationError(
                 "Record at least one symptom before continuing."
@@ -753,6 +773,8 @@ export default function ClinicalAssessment() {
                 formatSymptomsForBackend(
                     symptoms
                 ),
+
+            unmappedFindings,
 
             conversation,
 
@@ -1405,11 +1427,11 @@ export default function ClinicalAssessment() {
                                                         </p>
                                                     )}
 
-                                                    {symptom.evidence && (
+                                                    {getEvidenceText(symptom) && (
                                                         <p className="mt-1 text-xs italic text-slate-400">
                                                             “
                                                             {
-                                                                symptom.evidence
+                                                                getEvidenceText(symptom)
                                                             }
                                                             ”
                                                         </p>

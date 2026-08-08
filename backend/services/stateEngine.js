@@ -2,6 +2,7 @@ import {
   SYMPTOM_CATALOG,
   isAllowedSymptom,
 } from "../config/symptomCatalog.js";
+import { applyEvidenceState } from "./symptomEvidence.js";
 
 function isObject(value) {
   return (
@@ -34,7 +35,7 @@ function normalizeSymptoms(
         return null;
       }
 
-      return {
+      return applyEvidenceState({
         id,
 
         name:
@@ -78,7 +79,7 @@ function normalizeSymptoms(
             symptom.source
           ) ||
           "patient",
-      };
+      });
     })
     .filter(Boolean);
 }

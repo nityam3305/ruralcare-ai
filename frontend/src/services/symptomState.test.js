@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
+  createNurseSymptom,
   formatSymptomsForAssessment,
   mergeStructuredSymptoms,
 } from "./symptomState.js";
@@ -94,4 +95,81 @@ test("longer conversations replace existing state without duplicating symptoms o
   assert.equal(state[0].duration, "4 days");
   assert.equal(state[0].severity, "severe");
   assert.equal(state[0].attributes.answeredTurn, 10);
+});
+
+test("frontend/backend round trips deduplicate identical assertion evidence", () => {
+  const evidence = {
+    assertionId: "message-1:fever:present",
+    symptomId: "fever",
+    assertion: "present",
+    origin: "patient",
+    extractionMethod: "deterministic",
+    originalText: "મને તાવ છે",
+    normalizedText: "મને તાવ છે",
+    messageId: "message-1",
+    timestamp: "2026-08-04T10:00:00.000Z",
+    confidence: 0.9,
+  };
+  const payload = fever({ evidence, assertionHistory: [evidence] });
+  const once = mergeStructuredSymptoms([], [payload]);
+  const twice = mergeStructuredSymptoms(once, [payload]);
+  assert.equal(twice[0].assertionHistory.length, 1);
+});
+
+test("structured correction history survives formatting with clinical fields intact", () => {
+  const present = {
+    assertionId: "message-1:fever:present", symptomId: "fever", assertion: "present",
+    origin: "patient", extractionMethod: "model", originalText: "તાવ છે", normalizedText: "તાવ છે",
+    messageId: "message-1", timestamp: null, confidence: 0.8,
+  };
+  const denied = {
+    assertionId: "message-2:fever:denied", symptomId: "fever", assertion: "denied",
+    origin: "patient", extractionMethod: "model", originalText: "તાવ નથી", normalizedText: "તાવ not",
+    messageId: "message-2", timestamp: null, confidence: 0.7,
+  };
+  const [result] = formatSymptomsForAssessment([fever({
+    present: false,
+    duration: "2 days",
+    severity: "mild",
+    attributes: { intermittent: true },
+    displayStatus: "needs-verification",
+    evidence: denied,
+    assertionHistory: [present, denied],
+  })]);
+  assert.equal(result.present, false);
+  assert.equal(result.correctionCount, 1);
+  assert.equal(result.duration, "2 days");
+  assert.equal(result.severity, "mild");
+  assert.deepEqual(result.attributes, { intermittent: true });
+  assert.equal(result.displayStatus, "needs-verification");
+});
+
+test("legacy string evidence remains displayable with unknown provenance", () => {
+  const [result] = formatSymptomsForAssessment([fever({ evidence: "Legacy fever evidence" })]);
+  assert.equal(result.evidence.originalText, "Legacy fever evidence");
+  assert.equal(result.evidence.origin, "unknown");
+  assert.equal(result.evidence.extractionMethod, "unknown");
+});
+
+test("nurse-added evidence keeps distinct consistent symptom and message IDs through formatting", () => {
+  const symptomId = "symptom-123";
+  const messageId = "nurse-456";
+  const symptom = createNurseSymptom({
+    name: "Fever",
+    symptomId,
+    messageId,
+    timestamp: "2026-08-04T12:00:00.000Z",
+  });
+
+  assert.notEqual(symptom.id, symptom.evidence.messageId);
+  assert.equal(symptom.id, symptomId);
+  assert.equal(symptom.evidence.symptomId, symptomId);
+  assert.equal(symptom.evidence.messageId, messageId);
+  assert.equal(symptom.evidence.assertionId, `${messageId}:${symptomId}:present`);
+
+  const [formatted] = formatSymptomsForAssessment([symptom]);
+  assert.equal(formatted.id, symptomId);
+  assert.equal(formatted.evidence.symptomId, symptomId);
+  assert.equal(formatted.evidence.messageId, messageId);
+  assert.equal(formatted.evidence.assertionId, `${messageId}:${symptomId}:present`);
 });

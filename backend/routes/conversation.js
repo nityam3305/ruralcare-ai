@@ -2,10 +2,12 @@ import express from "express";
 
 import {
   createConversationFallback,
+  generateDevelopmentInterpreterTurn,
   generateConversationTurn,
 } from "../services/conversationService.js";
 
 import {
+  CONVERSATIONAL_INTERPRETER_DEVELOPMENT_CONFIG,
   SAFETY_NOTICE,
 } from "../config/constants.js";
 
@@ -13,6 +15,10 @@ import {
   createTimer,
   roundDuration,
 } from "../utils/timer.js";
+
+import {
+  runConversationInterpreterShadow,
+} from "../services/conversationalInterpreter.js";
 
 const router = express.Router();
 
@@ -237,10 +243,23 @@ router.post(
     };
 
     try {
-      const result =
-        await generateConversationTurn(
-          input
-        );
+      const developmentInterpreterEnabled =
+        CONVERSATIONAL_INTERPRETER_DEVELOPMENT_CONFIG.enabled;
+
+      const result = developmentInterpreterEnabled
+        ? await generateDevelopmentInterpreterTurn(input, {
+            timeoutMs: CONVERSATIONAL_INTERPRETER_DEVELOPMENT_CONFIG.timeoutMs,
+            provider: CONVERSATIONAL_INTERPRETER_DEVELOPMENT_CONFIG.provider,
+          })
+        : await generateConversationTurn(input);
+
+      if (!developmentInterpreterEnabled) {
+        await runConversationInterpreterShadow({
+          input,
+          productionResult: result,
+          requestId,
+        });
+      }
 
       return res
         .status(200)
@@ -278,6 +297,14 @@ router.post(
           await createConversationFallback(
             input
           );
+
+        if (!CONVERSATIONAL_INTERPRETER_DEVELOPMENT_CONFIG.enabled) {
+          await runConversationInterpreterShadow({
+            input,
+            productionResult: fallback,
+            requestId,
+          });
+        }
 
         return res
           .status(200)
