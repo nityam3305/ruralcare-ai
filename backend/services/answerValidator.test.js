@@ -37,6 +37,35 @@ test("field validators accept supported Gujarati answers", () => {
   }
 });
 
+test("frequency validator canonicalizes complete qualitative expressions before generic normalization", () => {
+  for (const text of [
+    "ઓછી વાર", "ઓછા વાર", "થોડી વાર", "એકાદ વાર",
+    "ocha vaar", "ochi var", "thodi vaar",
+  ]) {
+    assert.deepEqual(validateFieldAnswer({ field: "frequency", patientText: text }),
+      { valid: true, value: "few" }, text);
+  }
+  for (const text of [
+    "બહુ વાર", "ઘણી વાર", "વારંવાર", "ઘણી વખત",
+    "bau vaar", "bahu var", "ghana vakhat", "vaaramvaar", "બહુ times",
+  ]) {
+    assert.deepEqual(validateFieldAnswer({ field: "frequency", patientText: text }),
+      { valid: true, value: "many" }, text);
+  }
+});
+
+test("numeric frequency retains precedence and qualitative words stay field-specific", () => {
+  for (const text of ["2", "બે", "બે વાર", "બે વખત"]) {
+    assert.deepEqual(validateFieldAnswer({ field: "frequency", patientText: text }),
+      { valid: true, value: 2 }, text);
+  }
+  for (const text of ["બહુ", "ઘણી", "થોડી", "સખત"]) {
+    assert.equal(validateFieldAnswer({ field: "frequency", patientText: text }).valid, false, text);
+  }
+  assert.equal(validateFieldAnswer({ field: "duration", patientText: "બહુ વાર" }).valid, false);
+  assert.equal(validateFieldAnswer({ field: "severity", patientText: "બહુ વાર" }).valid, false);
+});
+
 test("irrelevant Gujarati question is not accepted as duration", () => {
   assert.deepEqual(
     validateFieldAnswer({ field: "duration", patientText: "તમને તાવ કેટલા દિવસથી છે?" }),

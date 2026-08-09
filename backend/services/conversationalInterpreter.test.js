@@ -5,12 +5,15 @@ import test from "node:test";
 import {
   buildInterpreterJsonSchema,
   buildInterpreterPrompt,
+  buildInterpreterV3JsonSchema,
+  buildInterpreterV3Prompt,
   classifyProviderError,
   compareShadowWithProduction,
   createInterpreterInput,
   emitShadowEvent,
   getGroqResponseFormat,
   getInterpreterExamples,
+  getInterpreterV3Examples,
   runConversationInterpreterShadow,
   validateInterpreterOutput,
 } from "./conversationalInterpreter.js";
@@ -65,6 +68,160 @@ function heldOutExample(name) {
   const example = getInterpreterExamples().find((item) => item.name === name);
   return structuredClone(example);
 }
+
+function validV3(overrides = {}) {
+  return {
+    schemaVersion: 3, detectedLanguage: "Gujarati", englishMeaning: "Patient information.",
+    suggestedDialogueAction: "acknowledge_and_continue", suggestedQuestionKey: null,
+    interactionSignals: { answer: false, newInformation: true, correction: false, denial: false,
+      patientQuestion: false, confusion: false, questionEcho: false, refusal: false, unknown: false },
+    questionReference: { questionKey: null, isEcho: false, answersQuestion: false },
+    questionAnswer: null, patientQuestion: null, symptomAssertions: [], corrections: [],
+    unmappedFindings: [], acknowledgementIntent: { type: "information_noted", evidenceText: null },
+    needsClarification: false, confidence: 0.9, ...overrides,
+  };
+}
+
+test("v3 schema and prompt are separate from unchanged v1/v2 contracts", () => {
+  const input = createInterpreterInput({ patientMessage: "મને તાવ છે", deterministicAnswer: null,
+    candidateQuestions: [{ questionKey: "symptom:fever:duration" }] });
+  assert.equal(buildInterpreterV3JsonSchema(input.allowedSymptoms).properties.schemaVersion.enum[0], 3);
+  const prompt = buildInterpreterV3Prompt(input);
+  assert.match(prompt, /suggestedDialogueAction/);
+  assert.match(prompt, /suggestedQuestionKey/);
+  assert.match(prompt, /deterministicAnswer/);
+  assert.doesNotMatch(prompt, /recommendation"/);
+  assert.equal(validateInterpreterOutput(validOutput()).status, "valid");
+});
+
+test("v3 partial validation preserves unrelated grounded clinical units", () => {
+  const latest = "મને તાવ છે અને ઉધરસ નથી";
+  const raw = validV3({ symptomAssertions: [
+    { symptomId: "fever", status: "present", duration: "sometime", severity: "extreme", attributes: {}, evidenceText: "તાવ છે" },
+    { symptomId: "cough", status: "denied", duration: null, severity: null, attributes: {}, evidenceText: "ઉધરસ નથી" },
+    { symptomId: "invented", status: "present", duration: null, severity: null, attributes: {}, evidenceText: "તાવ છે" },
+  ] });
+  const result = validateInterpreterOutput(raw, { latestPatientMessage: latest, currentSymptoms: [],
+    allowedSymptomIds: ["fever", "cough"], candidateQuestions: [] });
+  assert.equal(result.status, "partial");
+  assert.deepEqual(result.interpretation.symptomAssertions.map(({ symptomId }) => symptomId), ["fever", "cough"]);
+  assert.equal(result.interpretation.symptomAssertions[0].duration, null);
+  assert.equal(result.interpretation.symptomAssertions[0].severity, null);
+});
+
+test("v3 evidence validation removes only mismatched optional severity and duration", () => {
+  const latest = "મને તાવ હળવો છે અને ઉધરસ ત્રણ દિવસથી છે";
+  const result = validateInterpreterOutput(validV3({ symptomAssertions: [
+    { symptomId: "fever", status: "present", duration: null, severity: "severe", attributes: {}, evidenceText: "તાવ હળવો છે" },
+    { symptomId: "cough", status: "present", duration: "2 days", severity: null, attributes: {}, evidenceText: "ઉધરસ ત્રણ દિવસથી છે" },
+  ] }), { latestPatientMessage: latest, currentSymptoms: [],
+    allowedSymptomIds: ["fever", "cough"], candidateQuestions: [] });
+  assert.equal(result.status, "partial");
+  assert.equal(result.interpretation.symptomAssertions[0].severity, null);
+  assert.equal(result.interpretation.symptomAssertions[1].duration, null);
+  assert.deepEqual(result.interpretation.symptomAssertions.map(({ symptomId }) => symptomId), ["fever", "cough"]);
+});
+
+test("v3 evidence validation retains matching Gujarati severity and duration", () => {
+  const latest = "મને તાવ સખત છે અને ઉધરસ ત્રણ દિવસથી છે";
+  const result = validateInterpreterOutput(validV3({ symptomAssertions: [
+    { symptomId: "fever", status: "present", duration: null, severity: "severe", attributes: {}, evidenceText: "તાવ સખત છે" },
+    { symptomId: "cough", status: "present", duration: "3 days", severity: null, attributes: {}, evidenceText: "ઉધરસ ત્રણ દિવસથી છે" },
+  ] }), { latestPatientMessage: latest, currentSymptoms: [],
+    allowedSymptomIds: ["fever", "cough"], candidateQuestions: [] });
+  assert.equal(result.status, "valid");
+  assert.equal(result.interpretation.symptomAssertions[0].severity, "severe");
+  assert.equal(result.interpretation.symptomAssertions[1].duration, "3 days");
+});
+
+test("v3 accepts grounded qualitative frequency while version 2 remains numeric-only", () => {
+  const questionKey = "symptom:vomiting:frequency";
+  const context = {
+    latestPatientMessage: "બહુ વાર",
+    currentSymptoms: [{ id: "vomiting", present: true, attributes: {} }],
+    currentUnresolvedQuestion: { questionKey },
+    allowedSymptomIds: ["vomiting"],
+    candidateQuestions: [],
+  };
+  const v3 = validateInterpreterOutput(validV3({
+    interactionSignals: { ...validV3().interactionSignals, answer: true, newInformation: false },
+    questionReference: { questionKey, isEcho: false, answersQuestion: true },
+    questionAnswer: { questionKey, answerType: "frequency", value: "many", evidenceText: "બહુ વાર" },
+    acknowledgementIntent: { type: "answer_received", evidenceText: "બહુ વાર" },
+  }), context);
+  assert.equal(v3.status, "valid");
+  assert.deepEqual(v3.interpretation.questionAnswer, {
+    questionKey, answerType: "frequency", value: "many", evidenceText: "બહુ વાર",
+  });
+
+  const v2Example = heldOutExample("contextual frequency");
+  v2Example.context.latestPatientMessage = "બહુ વાર";
+  v2Example.output.questionAnswer.value = "many";
+  v2Example.output.questionAnswer.evidenceText = "બહુ વાર";
+  assert.equal(validateInterpreterOutput(v2Example.output, {
+    ...v2Example.context, latestPatientMessage: "બહુ વાર",
+  }).status, "rejected");
+});
+
+test("v3 qualitative frequency must match exact grounded evidence", () => {
+  const questionKey = "symptom:vomiting:frequency";
+  const result = validateInterpreterOutput(validV3({
+    interactionSignals: { ...validV3().interactionSignals, answer: true, newInformation: false },
+    questionReference: { questionKey, isEcho: false, answersQuestion: true },
+    questionAnswer: { questionKey, answerType: "frequency", value: "few", evidenceText: "બહુ વાર" },
+  }), {
+    latestPatientMessage: "બહુ વાર", currentSymptoms: [{ id: "vomiting", present: true }],
+    currentUnresolvedQuestion: { questionKey }, allowedSymptomIds: ["vomiting"], candidateQuestions: [],
+  });
+  assert.equal(result.status, "partial");
+  assert.equal(result.interpretation.questionAnswer, null);
+});
+
+test("v3 prompt uses four complete compact held-out examples", () => {
+  const examples = getInterpreterV3Examples();
+  assert.equal(examples.length, 4);
+  for (const example of examples) {
+    assert.equal(example.output.schemaVersion, 3);
+    assert.ok(Object.hasOwn(example.output, "questionAnswer"));
+    assert.ok(Object.hasOwn(example.output, "patientQuestion"));
+    assert.ok(Array.isArray(example.output.symptomAssertions));
+    assert.ok(Array.isArray(example.output.corrections));
+    assert.ok(Array.isArray(example.output.unmappedFindings));
+    assert.ok(example.output.acknowledgementIntent);
+  }
+  const prompt = buildInterpreterV3Prompt(createInterpreterInput({
+    patientMessage: "અલગ તપાસ સંદેશ", candidateQuestions: [],
+  }));
+  assert.ok(prompt.length <= 12000, `v3 prompt was ${prompt.length} characters`);
+  assert.match(prompt, /clause/);
+  assert.match(prompt, /mixed intents/i);
+  assert.match(prompt, /exact latest-message substring/i);
+});
+
+test("v3 conflicting answer/assertion drops that unit but retains unrelated symptoms", () => {
+  const key = "symptom:fever:severity";
+  const raw = validV3({
+    questionReference: { questionKey: key, isEcho: false, answersQuestion: true },
+    questionAnswer: { questionKey: key, answerType: "severity", value: "severe", evidenceText: "ગંભીર" },
+    symptomAssertions: [
+      { symptomId: "fever", status: "present", duration: null, severity: "mild", attributes: {}, evidenceText: "તાવ હળવો છે" },
+      { symptomId: "cough", status: "present", duration: null, severity: null, attributes: {}, evidenceText: "ઉધરસ છે" },
+    ],
+  });
+  const result = validateInterpreterOutput(raw, { latestPatientMessage: "ગંભીર, તાવ હળવો છે અને ઉધરસ છે",
+    currentSymptoms: [{ id: "fever", present: true }], allowedSymptomIds: ["fever", "cough"],
+    currentUnresolvedQuestion: { questionKey: key }, candidateQuestions: [] });
+  assert.equal(result.interpretation.questionAnswer, null);
+  assert.deepEqual(result.interpretation.symptomAssertions.map(({ symptomId }) => symptomId), ["cough"]);
+});
+
+test("v3 rejects structural failures instead of partially accepting them", () => {
+  const raw = validV3();
+  delete raw.symptomAssertions;
+  const result = validateInterpreterOutput(raw, {});
+  assert.equal(result.status, "rejected");
+  assert.equal(result.structural, true);
+});
 
 test("accepts every supported interaction type", () => {
   for (const interactionType of [
@@ -817,11 +974,11 @@ test("version 2 enforces bidirectional question-answer flag consistency", () => 
 
 test("held-out examples have no normalized message, transcript, or fixture-ID overlap", () => {
   const input = createInterpreterInput({ patientMessage: "અલગ પરીક્ષણ વાક્ય" });
-  const prompt = buildInterpreterPrompt(input);
+  const prompts = [buildInterpreterPrompt(input), buildInterpreterV3Prompt(input)];
   const audit = auditExampleFixtureOverlap({
-    examples: getInterpreterExamples(),
+    examples: [...getInterpreterExamples(), ...getInterpreterV3Examples()],
     fixtures: EVALUATION_FIXTURES.cases,
-    prompts: [prompt],
+    prompts,
   });
   assert.deepEqual(audit, {
     exactMessageOverlap: [],

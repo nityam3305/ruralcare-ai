@@ -5,6 +5,7 @@ import {
 } from "react-router-dom";
 
 import ProtectedRoute from "./components/ProtectedRoute";
+import ThemeToggle from "./components/ThemeToggle";
 
 import Welcome from "./pages/Welcome";
 import LanguageSelection from "./pages/LanguageSelection";
@@ -19,7 +20,9 @@ import DoctorReview from "./pages/DoctorReview";
 
 function App() {
   return (
-    <Routes>
+    <>
+      <ThemeToggle />
+      <Routes>
       <Route
         path="/"
         element={<Welcome />}
@@ -94,7 +97,8 @@ function App() {
           />
         }
       />
-    </Routes>
+      </Routes>
+    </>
   );
 }
 

@@ -121,6 +121,7 @@ function validateBoolean(value) {
 }
 
 function validateFrequency(value) {
+  // Numeric answers remain authoritative and use the existing generic number normalization.
   const normalized = normalizedNumberText(value);
   if (/^\d+$/.test(normalized)) return Number(normalized);
   const match = normalized.match(/(?:^|\s)(\d+)\s*(?:વાર|વખત|times?|episodes?)(?:\s|$)/i);
@@ -129,6 +130,24 @@ function validateFrequency(value) {
   for (const [phrase, count] of supported) {
     if (normalized.includes(phrase)) return count;
   }
+
+  // Qualitative matching is deliberately field-local and runs on the original text,
+  // before generic normalization can map words such as થોડી to severity vocabulary.
+  const frequencyText = String(value)
+    .normalize("NFKC")
+    .replace(/[\u200B-\u200D\uFEFF]/g, "")
+    .toLowerCase()
+    .replace(/[.,!?;:…।॥]+/gu, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (frequencyText === "few" || frequencyText === "many") return frequencyText;
+
+  const unit = "(?:વાર|વખત|var|vaar|vakhat|times?)";
+  const few = new RegExp(`(?:^|\\s)(?:ઓછી|ઓછા|થોડી|એકાદ|ocha|ochha|ochi|thodi|ekad)\\s+${unit}(?:\\s|$)`, "iu");
+  const many = new RegExp(`(?:^|\\s)(?:બહુ|ઘણી|ઘણા|bau|bahu|ghana|ghani)\\s+${unit}(?:\\s|$)`, "iu");
+  const repeated = /(?:^|\s)(?:વારંવાર|વારં વાર|vaaramvaar|varamvar|vaaram vaar)(?:\s|$)/iu;
+  if (few.test(frequencyText)) return "few";
+  if (many.test(frequencyText) || repeated.test(frequencyText)) return "many";
   return null;
 }
 

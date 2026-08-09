@@ -52,6 +52,20 @@ const STRICT_GROQ_MODELS = new Set([
   "openai/gpt-oss-20b",
   "openai/gpt-oss-120b",
 ]);
+const V3_ACTIONS = new Set([
+  "acknowledge_and_continue", "clarify_answer", "answer_patient_question",
+  "confirm_correction", "ask_relevant_followup", "complete_for_nurse_review",
+]);
+const V3_ACKNOWLEDGEMENTS = new Set([
+  "answer_received", "information_noted", "correction_noted",
+  "clarification_needed", "patient_question_noted", "neutral",
+]);
+const V3_ROOT_FIELDS = new Set([
+  "schemaVersion", "detectedLanguage", "englishMeaning", "suggestedDialogueAction",
+  "suggestedQuestionKey", "interactionSignals", "questionReference", "questionAnswer",
+  "patientQuestion", "symptomAssertions", "corrections", "unmappedFindings",
+  "acknowledgementIntent", "needsClarification", "confidence",
+]);
 
 function isObject(value) {
   return value !== null && typeof value === "object" && !Array.isArray(value);
@@ -236,14 +250,16 @@ function expectedAnswerType(questionKey) {
   return "text_attribute";
 }
 
-function answerValueValidation({ answerType, value, evidenceText, questionKey }) {
+function answerValueValidation({ answerType, value, evidenceText, questionKey, allowQualitativeFrequency = false }) {
   if (answerType === "additional_symptoms") {
     if (questionKey !== "general:additionalSymptoms" || typeof value !== "boolean") return false;
     return validateFieldAnswer({ field: "blood", patientText: evidenceText }).value === value;
   }
   const target = followUpTarget(questionKey);
   if (!target || expectedAnswerType(questionKey) !== answerType) return false;
-  if (answerType === "frequency" && (!Number.isInteger(value) || value < 0)) return false;
+  if (answerType === "frequency" &&
+      ((!Number.isInteger(value) || value < 0) &&
+       !(allowQualitativeFrequency && ["few", "many"].includes(value)))) return false;
   if (answerType === "boolean" && typeof value !== "boolean") return false;
   if (["duration", "severity", "categorical_attribute", "text_attribute"].includes(answerType) &&
       !cleanString(value)) return false;
@@ -399,11 +415,201 @@ function validateInterpreterV2(raw, context) {
 }
 
 export function validateInterpreterOutput(raw, context = {}) {
+  if (raw?.schemaVersion === 3) return validateInterpreterV3(raw, context);
   if (raw?.schemaVersion === 2) return validateInterpreterV2(raw, context);
   return validateInterpreterV1(raw, context);
 }
 
-export function createInterpreterInput({ conversation = [], existingSymptoms = [], patientMessage = "" }) {
+function exactEvidence(value, latestMessage) {
+  const evidence = cleanString(value);
+  return evidence && cleanString(latestMessage).includes(evidence) ? evidence : null;
+}
+
+function validateInterpreterV3(raw, context = {}) {
+  const warnings = [];
+  const requiredContainers = [
+    "interactionSignals", "questionReference", "questionAnswer", "patientQuestion",
+    "symptomAssertions", "corrections", "unmappedFindings", "acknowledgementIntent",
+  ];
+  if (!isObject(raw) || raw.schemaVersion !== 3) {
+    return { status: "rejected", structural: true, interpretation: null,
+      warnings: [warning("INVALID_ROOT_SCHEMA", "$")] };
+  }
+  for (const field of Object.keys(raw)) {
+    if (FORBIDDEN_FIELDS.has(field) || !V3_ROOT_FIELDS.has(field)) {
+      warnings.push(warning(FORBIDDEN_FIELDS.has(field) ? "FORBIDDEN_FIELD" : "UNKNOWN_ROOT_FIELD", field));
+    }
+  }
+  const missing = requiredContainers.filter((field) => !Object.hasOwn(raw, field));
+  if (missing.length || !Array.isArray(raw.symptomAssertions) || !Array.isArray(raw.corrections) ||
+      !Array.isArray(raw.unmappedFindings) || !isObject(raw.interactionSignals) ||
+      !isObject(raw.questionReference) ||
+      !(raw.questionAnswer === null || isObject(raw.questionAnswer)) ||
+      !(raw.patientQuestion === null || isObject(raw.patientQuestion)) ||
+      !isObject(raw.acknowledgementIntent) || warnings.length) {
+    return { status: "rejected", structural: true, interpretation: null,
+      warnings: [...warnings, ...missing.map((field) => warning("MISSING_REQUIRED_CONTAINER", field))] };
+  }
+
+  const allowedIds = new Set(context.allowedSymptomIds || Object.keys(SYMPTOM_CATALOG));
+  const latest = cleanString(context.latestPatientMessage);
+  const acceptedAssertions = [];
+  raw.symptomAssertions.forEach((item, index) => {
+    const path = `symptomAssertions[${index}]`;
+    if (!isObject(item) || !allowedIds.has(item.symptomId)) {
+      warnings.push(warning("UNKNOWN_OR_INVALID_SYMPTOM_ASSERTION", path));
+      return;
+    }
+    const evidenceText = exactEvidence(item.evidenceText, latest);
+    if (!evidenceText || !["present", "denied"].includes(item.status)) {
+      warnings.push(warning("UNGROUNDED_OR_NONCLINICAL_ASSERTION", path));
+      return;
+    }
+    let duration = item.duration ?? null;
+    const groundedDuration = duration === null ? null :
+      validateFieldAnswer({ field: "duration", patientText: evidenceText });
+    if (duration !== null && (!groundedDuration.valid || !Object.is(groundedDuration.value, duration))) {
+      warnings.push(warning("INVALID_OPTIONAL_DURATION", `${path}.duration`));
+      duration = null;
+    }
+    let severity = item.severity ?? null;
+    const groundedSeverity = severity === null ? null :
+      validateFieldAnswer({ field: "severity", patientText: evidenceText });
+    if (severity !== null && (!SEVERITIES.has(severity) || !groundedSeverity.valid ||
+        !Object.is(groundedSeverity.value, severity))) {
+      warnings.push(warning("INVALID_OPTIONAL_SEVERITY", `${path}.severity`));
+      severity = null;
+    }
+    const attributes = {};
+    if (isObject(item.attributes)) {
+      const allowedFields = new Set((SYMPTOM_CATALOG[item.symptomId]?.followUps || [])
+        .map(({ field }) => field).filter((field) => !["duration", "severity"].includes(field)));
+      for (const [field, value] of Object.entries(item.attributes)) {
+        if (!allowedFields.has(field)) {
+          warnings.push(warning("INVALID_OPTIONAL_ATTRIBUTE", `${path}.attributes.${field}`));
+          continue;
+        }
+        const validated = validateFieldAnswer({ field, patientText: evidenceText, modelValue: value });
+        if (validated.valid && Object.is(validated.value, value)) attributes[field] = value;
+        else warnings.push(warning("INVALID_OPTIONAL_ATTRIBUTE", `${path}.attributes.${field}`));
+      }
+    }
+    acceptedAssertions.push({
+      symptomId: item.symptomId, status: item.status, duration, severity,
+      attributes, evidenceText,
+    });
+  });
+
+  const currentById = new Map((context.currentSymptoms || []).map((item) => [item.id, item]));
+  const acceptedCorrections = [];
+  const correctionIds = new Set();
+  raw.corrections.forEach((item, index) => {
+    const path = `corrections[${index}]`;
+    const matching = acceptedAssertions.filter(({ symptomId }) => symptomId === item?.symptomId);
+    const from = currentState(currentById.get(item?.symptomId));
+    const evidenceText = exactEvidence(item?.evidenceText, latest);
+    if (!isObject(item) || correctionIds.has(item.symptomId) || matching.length !== 1 ||
+        !evidenceText || item.from !== from || item.to !== matching[0].status || item.from === item.to) {
+      warnings.push(warning("INVALID_CORRECTION_ASSERTION_PAIR", path));
+      if (item?.symptomId) {
+        for (let i = acceptedAssertions.length - 1; i >= 0; i -= 1) {
+          if (acceptedAssertions[i].symptomId === item.symptomId) acceptedAssertions.splice(i, 1);
+        }
+      }
+      return;
+    }
+    correctionIds.add(item.symptomId);
+    acceptedCorrections.push({ symptomId: item.symptomId, from: item.from, to: item.to, evidenceText });
+  });
+  for (let i = acceptedAssertions.length - 1; i >= 0; i -= 1) {
+    const assertion = acceptedAssertions[i];
+    const current = currentState(currentById.get(assertion.symptomId));
+    if (["present", "denied"].includes(current) && current !== assertion.status && !correctionIds.has(assertion.symptomId)) {
+      warnings.push(warning("CORRECTION_PAIR_MISSING", `symptomAssertions[${i}]`));
+      acceptedAssertions.splice(i, 1);
+    }
+  }
+
+  let questionAnswer = null;
+  if (raw.questionAnswer) {
+    const answer = raw.questionAnswer;
+    const key = cleanString(answer.questionKey);
+    const evidenceText = exactEvidence(answer.evidenceText, latest);
+    const currentKey = cleanString(context.currentUnresolvedQuestion?.questionKey);
+    if (key === currentKey && evidenceText && ANSWER_TYPES.has(answer.answerType) &&
+        answerValueValidation({ ...answer, evidenceText, questionKey: key, allowQualitativeFrequency: true })) {
+      questionAnswer = { questionKey: key, answerType: answer.answerType, value: answer.value, evidenceText };
+      const target = followUpTarget(key);
+      if (target) {
+        const assertionIndex = acceptedAssertions.findIndex(({ symptomId }) => symptomId === target.symptomId);
+        if (assertionIndex >= 0) {
+          const assertion = acceptedAssertions[assertionIndex];
+          const asserted = target.field === "duration" ? assertion.duration :
+            target.field === "severity" ? assertion.severity : assertion.attributes[target.field];
+          if (asserted !== null && asserted !== undefined && !Object.is(asserted, answer.value)) {
+            warnings.push(warning("ANSWER_ASSERTION_CONFLICT", "questionAnswer"));
+            questionAnswer = null;
+            acceptedAssertions.splice(assertionIndex, 1);
+            const correctionIndex = acceptedCorrections.findIndex(({ symptomId }) => symptomId === target.symptomId);
+            if (correctionIndex >= 0) acceptedCorrections.splice(correctionIndex, 1);
+          }
+        }
+      }
+    } else warnings.push(warning("INVALID_QUESTION_ANSWER", "questionAnswer"));
+  }
+
+  let patientQuestion = null;
+  if (raw.patientQuestion) {
+    const evidenceText = exactEvidence(raw.patientQuestion.evidenceText, latest);
+    if (evidenceText && ["process", "clinical", "other"].includes(raw.patientQuestion.category)) {
+      patientQuestion = { category: raw.patientQuestion.category, evidenceText };
+    } else warnings.push(warning("INVALID_PATIENT_QUESTION", "patientQuestion"));
+  }
+  const unmappedFindings = raw.unmappedFindings.filter((finding, index) => {
+    const valid = isObject(finding) && exactEvidence(finding.originalText, latest) &&
+      !questionLikeFinding(finding.originalText) && cleanString(finding.englishMeaning);
+    if (!valid) warnings.push(warning("INVALID_UNMAPPED_FINDING", `unmappedFindings[${index}]`));
+    return Boolean(valid);
+  }).map((finding) => clone(finding));
+  const candidateKeys = new Set((context.candidateQuestions || []).map(({ questionKey }) => questionKey));
+  const suggestedQuestionKey = raw.suggestedQuestionKey === null || candidateKeys.has(raw.suggestedQuestionKey)
+    ? raw.suggestedQuestionKey : null;
+  if (raw.suggestedQuestionKey !== null && suggestedQuestionKey === null) {
+    warnings.push(warning("INVALID_SUGGESTED_QUESTION", "suggestedQuestionKey"));
+  }
+  let acknowledgementIntent = null;
+  const intentEvidence = raw.acknowledgementIntent.evidenceText === null ? null :
+    exactEvidence(raw.acknowledgementIntent.evidenceText, latest);
+  const acceptedEvidence = new Set([
+    ...acceptedAssertions.map(({ evidenceText }) => evidenceText),
+    ...acceptedCorrections.map(({ evidenceText }) => evidenceText),
+    questionAnswer?.evidenceText, patientQuestion?.evidenceText,
+  ].filter(Boolean));
+  if (V3_ACKNOWLEDGEMENTS.has(raw.acknowledgementIntent.type) &&
+      (intentEvidence === null || acceptedEvidence.has(intentEvidence))) {
+    acknowledgementIntent = { type: raw.acknowledgementIntent.type, evidenceText: intentEvidence };
+  } else warnings.push(warning("INVALID_ACKNOWLEDGEMENT_INTENT", "acknowledgementIntent"));
+
+  return {
+    status: warnings.length ? "partial" : "valid", structural: false, warnings,
+    interpretation: {
+      schemaVersion: 3, detectedLanguage: cleanString(raw.detectedLanguage) || "Unknown",
+      englishMeaning: cleanString(raw.englishMeaning), suggestedDialogueAction:
+        V3_ACTIONS.has(raw.suggestedDialogueAction) ? raw.suggestedDialogueAction : null,
+      suggestedQuestionKey, interactionSignals: clone(raw.interactionSignals),
+      questionReference: clone(raw.questionReference), questionAnswer, patientQuestion,
+      symptomAssertions: acceptedAssertions, corrections: acceptedCorrections,
+      unmappedFindings, acknowledgementIntent,
+      needsClarification: raw.needsClarification === true,
+      confidence: Number.isFinite(raw.confidence) ? raw.confidence : 0,
+    },
+  };
+}
+
+export function createInterpreterInput({
+  conversation = [], existingSymptoms = [], patientMessage = "",
+  deterministicAnswer = null, candidateQuestions = [],
+}) {
   const recentConversation = conversation
     .filter(isObject)
     .map((message) => ({
@@ -431,10 +637,126 @@ export function createInterpreterInput({ conversation = [], existingSymptoms = [
     currentSymptoms: clone(existingSymptoms),
     latestPatientMessage: cleanString(patientMessage),
     currentUnresolvedQuestion,
+    deterministicAnswer: clone(deterministicAnswer),
+    candidateQuestions: clone(candidateQuestions),
     allowedSymptoms: Object.values(SYMPTOM_CATALOG).map(({ id, displayName }) => ({
       id, displayName,
     })),
   };
+}
+
+export function buildInterpreterV3JsonSchema(allowedSymptoms = []) {
+  const v2 = buildInterpreterJsonSchema(allowedSymptoms);
+  const nullableString = { anyOf: [{ type: "string", minLength: 1 }, { type: "null" }] };
+  return {
+    type: "object", additionalProperties: false,
+    required: [
+      "schemaVersion", "detectedLanguage", "englishMeaning", "suggestedDialogueAction",
+      "suggestedQuestionKey", "interactionSignals", "questionReference", "questionAnswer",
+      "patientQuestion", "symptomAssertions", "corrections", "unmappedFindings",
+      "acknowledgementIntent", "needsClarification", "confidence",
+    ],
+    properties: {
+      schemaVersion: { type: "integer", enum: [3] },
+      detectedLanguage: v2.properties.detectedLanguage,
+      englishMeaning: v2.properties.englishMeaning,
+      suggestedDialogueAction: { type: "string", enum: [...V3_ACTIONS] },
+      suggestedQuestionKey: nullableString,
+      interactionSignals: v2.properties.interactionSignals,
+      questionReference: v2.properties.questionReference,
+      questionAnswer: v2.properties.questionAnswer,
+      patientQuestion: { anyOf: [{ type: "null" }, {
+        type: "object", additionalProperties: false,
+        required: ["category", "evidenceText"],
+        properties: {
+          category: { type: "string", enum: ["process", "clinical", "other"] },
+          evidenceText: { type: "string", minLength: 1 },
+        },
+      }] },
+      symptomAssertions: {
+        ...v2.properties.symptomAssertions,
+        items: {
+          ...v2.properties.symptomAssertions.items,
+          properties: {
+            ...v2.properties.symptomAssertions.items.properties,
+            attributes: { type: "object" },
+          },
+        },
+      },
+      corrections: v2.properties.corrections,
+      unmappedFindings: v2.properties.unmappedFindings,
+      acknowledgementIntent: {
+        type: "object", additionalProperties: false,
+        required: ["type", "evidenceText"],
+        properties: { type: { type: "string", enum: [...V3_ACKNOWLEDGEMENTS] }, evidenceText: nullableString },
+      },
+      needsClarification: v2.properties.needsClarification,
+      confidence: v2.properties.confidence,
+    },
+  };
+}
+
+export function getInterpreterV3Examples() {
+  const signals = (enabled = {}) => ({ answer: false, newInformation: false, correction: false,
+    denial: false, patientQuestion: false, confusion: false, questionEcho: false,
+    refusal: false, unknown: false, ...enabled });
+  const base = (overrides) => ({ schemaVersion: 3, detectedLanguage: "Gujarati",
+    englishMeaning: "Patient statement.", suggestedDialogueAction: "acknowledge_and_continue",
+    suggestedQuestionKey: null, interactionSignals: signals(),
+    questionReference: { questionKey: null, isEcho: false, answersQuestion: false },
+    questionAnswer: null, patientQuestion: null, symptomAssertions: [], corrections: [],
+    unmappedFindings: [], acknowledgementIntent: { type: "neutral", evidenceText: null },
+    needsClarification: false, confidence: 0.9, ...overrides });
+  return [
+    { name: "v3 frequency", context: { currentUnresolvedQuestion: {
+      questionKey: "symptom:diarrhea:frequency", content: "પાતળા ઝાડા કેટલી વખત થયા?" },
+      currentSymptoms: [{ id: "diarrhea", present: true }], latestPatientMessage: "ચાર વખત" },
+      output: base({ englishMeaning: "Four times.", interactionSignals: signals({ answer: true }),
+        questionReference: { questionKey: "symptom:diarrhea:frequency", isEcho: false, answersQuestion: true },
+        questionAnswer: { questionKey: "symptom:diarrhea:frequency", answerType: "frequency", value: 4, evidenceText: "ચાર વખત" },
+        acknowledgementIntent: { type: "answer_received", evidenceText: "ચાર વખત" } }) },
+    { name: "v3 correction answer", context: { currentUnresolvedQuestion: {
+      questionKey: "symptom:weakness:severity", content: "નબળાઈ કેટલી લાગે છે?" },
+      currentSymptoms: [{ id: "weakness", present: false }], latestPatientMessage: "નબળાઈ ફરી થઈ છે, આ વખતે ગંભીર છે" },
+      output: base({ englishMeaning: "The weakness returned and is severe.",
+        suggestedDialogueAction: "confirm_correction", interactionSignals: signals({ answer: true, correction: true }),
+        questionReference: { questionKey: "symptom:weakness:severity", isEcho: false, answersQuestion: true },
+        questionAnswer: { questionKey: "symptom:weakness:severity", answerType: "severity", value: "severe", evidenceText: "ગંભીર" },
+        symptomAssertions: [{ symptomId: "weakness", status: "present", duration: null, severity: "severe", attributes: {}, evidenceText: "નબળાઈ ફરી થઈ છે, આ વખતે ગંભીર છે" }],
+        corrections: [{ symptomId: "weakness", from: "denied", to: "present", evidenceText: "નબળાઈ ફરી થઈ છે" }],
+        acknowledgementIntent: { type: "correction_noted", evidenceText: "નબળાઈ ફરી થઈ છે" } }) },
+    { name: "v3 local denial", context: { currentUnresolvedQuestion: null, currentSymptoms: [],
+      latestPatientMessage: "માથામાં દુખે છે પરંતુ ઉલટી બિલકુલ નથી" },
+      output: base({ englishMeaning: "My head hurts but I am not vomiting.",
+        interactionSignals: signals({ newInformation: true, denial: true }),
+        symptomAssertions: [
+          { symptomId: "headache", status: "present", duration: null, severity: null, attributes: {}, evidenceText: "માથામાં દુખે છે" },
+          { symptomId: "vomiting", status: "denied", duration: null, severity: null, attributes: {}, evidenceText: "ઉલટી બિલકુલ નથી" }],
+        acknowledgementIntent: { type: "information_noted", evidenceText: "માથામાં દુખે છે" } }) },
+    { name: "v3 process plus symptom", context: { currentUnresolvedQuestion: {
+      questionKey: "general:additionalSymptoms", content: "બીજી તકલીફ છે?" }, currentSymptoms: [],
+      latestPatientMessage: "આ માહિતી કેમ જોઈએ? મને ચક્કર પણ થાય છે" },
+      output: base({ englishMeaning: "Why is this needed? I also feel dizzy.",
+        suggestedDialogueAction: "answer_patient_question", interactionSignals: signals({ patientQuestion: true, newInformation: true }),
+        questionReference: { questionKey: "general:additionalSymptoms", isEcho: false, answersQuestion: false },
+        patientQuestion: { category: "process", evidenceText: "આ માહિતી કેમ જોઈએ?" },
+        symptomAssertions: [{ symptomId: "dizziness", status: "present", duration: null, severity: null, attributes: {}, evidenceText: "ચક્કર પણ થાય છે" }],
+        acknowledgementIntent: { type: "patient_question_noted", evidenceText: "આ માહિતી કેમ જોઈએ?" } }) },
+  ];
+}
+
+export function buildInterpreterV3Prompt(input) {
+  const schema = buildInterpreterV3JsonSchema(input.allowedSymptoms);
+  return [
+    "Interpret the latest Gujarati patient statement as grounded structured evidence for professional review. Never diagnose, treat, triage or assign urgency.",
+    "PRIORITIES\n1. Interpret latestPatientMessage in currentUnresolvedQuestion context.\n2. Preserve each expressed symptom, denial, correction, answer and patient question.\n3. Invent nothing. Return one schema-valid JSON object.",
+    "PROCEDURE\n1. Classify all intents, including combinations.\n2. Use deterministicAnswer only for its exact currentUnresolvedQuestion. Otherwise resolve short answers from that question. Numbers answer numeric questions; Gujarati number words with વાર/વખત give numeric frequency. Only for frequency, complete expressions ઓછી વાર and બહુ વાર map internally to few and many; never invent a count. Duration needs a unit/expression such as કાલથી or ત્રણ દિવસથી. Severity words હળવો, મધ્યમ, સખત and ગંભીર apply only when stated.\n3. Split clauses; negation applies only to its grammatical clause.\n4. Corrections require exact current from/to and one matching assertion.\n5. Ground every value in an exact latest-message substring.\n6. Preserve mixed intents: questions do not erase symptoms; corrections do not erase independent answers.\n7. Suggest only a candidateQuestions key. Output JSON only.",
+    "GROUNDING\nA pure contextual duration, frequency, severity, boolean or attribute answer belongs in questionAnswer without manufacturing a symptom assertion. An assertion requires independently expressed symptom evidence. Validate assertion duration and severity against the same evidence. Never use assistant wording as patient evidence or infer a symptom because it appears in the catalog/question. Unsupported complaints go to unmappedFindings; patient questions go only to patientQuestion. acknowledgementIntent may reference only accepted exact evidence and contains no free-form reply.",
+    "SAFETY\nNever output diagnosis, differential diagnosis, medication, treatment, recommendation, triage, priority, urgency, disposition, fabricated facts/keys, or prose outside JSON. suggestedDialogueAction and suggestedQuestionKey are non-authoritative suggestions.",
+    `COMPLETE V3 JSON SCHEMA\n${JSON.stringify(schema)}`,
+    `COMPLETE HELD-OUT V3 EXAMPLES\n${JSON.stringify(getInterpreterV3Examples())}`,
+    `<<<BEGIN CURRENT TURN DATA>>>\n${JSON.stringify(input)}\n<<<END CURRENT TURN DATA>>>`,
+  ].join("\n\n");
 }
 
 export function buildInterpreterJsonSchema(allowedSymptoms = []) {
@@ -852,10 +1174,15 @@ export async function runValidatedConversationInterpreter({
   timeoutMs,
   provider = "groq",
   providerCall = callShadowProvider,
+  schemaVersion = 2,
 }) {
   const interpreterInput = createInterpreterInput(input);
-  const prompt = buildInterpreterPrompt(clone(interpreterInput));
-  const responseSchema = buildInterpreterJsonSchema(interpreterInput.allowedSymptoms);
+  const prompt = schemaVersion === 3
+    ? buildInterpreterV3Prompt(clone(interpreterInput))
+    : buildInterpreterPrompt(clone(interpreterInput));
+  const responseSchema = schemaVersion === 3
+    ? buildInterpreterV3JsonSchema(interpreterInput.allowedSymptoms)
+    : buildInterpreterJsonSchema(interpreterInput.allowedSymptoms);
   const providerResult = await providerCall(prompt, {
     timeoutMs,
     provider,
@@ -875,8 +1202,9 @@ export async function runValidatedConversationInterpreter({
     latestPatientMessage: interpreterInput.latestPatientMessage,
     recentConversation: interpreterInput.recentConversation,
     currentUnresolvedQuestion: interpreterInput.currentUnresolvedQuestion,
+    candidateQuestions: interpreterInput.candidateQuestions,
   });
-  if (validation.status !== "valid" || validation.interpretation?.schemaVersion !== 2) {
+  if (validation.structural || !validation.interpretation || validation.interpretation.schemaVersion !== schemaVersion) {
     const error = new Error("The conversational interpreter response failed validation.");
     error.code = "INTERPRETER_VALIDATION_FAILED";
     error.warningCodes = validation.warnings.map(({ code }) => code);
@@ -884,6 +1212,7 @@ export async function runValidatedConversationInterpreter({
   }
   return {
     interpretation: validation.interpretation,
+    validation,
     provider: providerResult.provider,
     model: providerResult.model,
   };

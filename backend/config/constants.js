@@ -67,9 +67,8 @@ export const CONVERSATIONAL_INTERPRETER_DEVELOPMENT_CONFIG = {
     process.env.CONVERSATIONAL_INTERPRETER_DEVELOPMENT_TIMEOUT_MS,
     10000
   ),
-  provider:
-    process.env.CONVERSATIONAL_INTERPRETER_DEVELOPMENT_PROVIDER ||
-    "groq",
+  provider: "groq",
+  schemaVersion: 3,
 };
 
 export const OLLAMA_CONFIG = {

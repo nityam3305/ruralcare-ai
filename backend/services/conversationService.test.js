@@ -56,6 +56,19 @@ function v2Interpretation(overrides = {}) {
   };
 }
 
+function v3Interpretation(overrides = {}) {
+  return {
+    schemaVersion: 3, detectedLanguage: "Gujarati", englishMeaning: "Patient information.",
+    suggestedDialogueAction: "acknowledge_and_continue", suggestedQuestionKey: null,
+    interactionSignals: { answer: false, newInformation: true, correction: false, denial: false,
+      patientQuestion: false, confusion: false, questionEcho: false, refusal: false, unknown: false },
+    questionReference: { questionKey: null, isEcho: false, answersQuestion: false },
+    questionAnswer: null, patientQuestion: null, symptomAssertions: [], corrections: [],
+    unmappedFindings: [], acknowledgementIntent: { type: "information_noted", evidenceText: null },
+    needsClarification: false, confidence: 0.9, ...overrides,
+  };
+}
+
 function developmentInput(patientMessage, {
   conversation = [], existingSymptoms = [], vitals = {},
 } = {}) {
@@ -246,6 +259,70 @@ test("Phase 3A production entry accepts vomiting frequency as બે વખત",
   assert.equal(state.result.questionKey, "symptom:vomiting:blood");
 });
 
+async function vomitingAtFrequencyQuestion() {
+  let state = phase3aState();
+  state = await productionTranscriptTurn(state, "મને ઉલટી થાય છે");
+  assert.equal(state.result.questionKey, "symptom:vomiting:duration");
+  state = await productionTranscriptTurn(state, "બે દિવસથી");
+  assert.equal(state.result.questionKey, "symptom:vomiting:frequency");
+  return state;
+}
+
+test("production entry stores qualitative vomiting frequency and advances", async () => {
+  for (const [patientText, expected] of [
+    ["બહુ વાર", "many"],
+    ["ઓછી વાર", "few"],
+    ["bau vaar", "many"],
+  ]) {
+    let state = await vomitingAtFrequencyQuestion();
+    state = await productionTranscriptTurn(state, patientText);
+    assert.equal(symptomById(state, "vomiting")?.attributes.frequency, expected, patientText);
+    assert.equal(state.result.questionKey, "symptom:vomiting:blood", patientText);
+    assert.equal(state.conversation.at(-2).content, patientText);
+  }
+});
+
+test("invalid severity wording remains invalid for frequency with bounded clarification", async () => {
+  let state = await vomitingAtFrequencyQuestion();
+  state = await productionTranscriptTurn(state, "સખત");
+  assert.equal(symptomById(state, "vomiting")?.attributes.frequency, undefined);
+  assert.equal(state.result.questionKey, "symptom:vomiting:frequency");
+});
+
+test("qualitative frequency wording cannot answer a duration question", async () => {
+  let state = phase3aState();
+  state = await productionTranscriptTurn(state, "મને ઉલટી થાય છે");
+  assert.equal(state.result.questionKey, "symptom:vomiting:duration");
+  state = await productionTranscriptTurn(state, "બહુ વાર");
+  const vomiting = symptomById(state, "vomiting");
+  assert.equal(vomiting?.duration, null);
+  assert.equal(vomiting?.attributes.frequency, undefined);
+  assert.equal(state.result.questionKey, "symptom:vomiting:duration");
+});
+
+test("development v3 rescue stores the same qualitative frequency with exact evidence", async () => {
+  const question = { role: "assistant", content: "કેટલી વાર ઉલટી થઈ?", questionKey: "symptom:vomiting:frequency" };
+  let capturedAnswer;
+  const patientText = "ઓછી વાર";
+  const result = await generateDevelopmentInterpreterTurn(developmentInput(patientText, {
+    conversation: [question], existingSymptoms: [
+      { id: "vomiting", present: true, duration: "2 days", severity: null, attributes: {} },
+    ],
+  }), {
+    interpreterCall: async ({ input }) => {
+      capturedAnswer = structuredClone(input.deterministicAnswer);
+      return { interpretation: v3Interpretation(), provider: "mock", model: "mock-v3" };
+    },
+    fallbackGenerator: async () => ({ fallback: true }),
+  });
+  assert.equal(result.symptoms[0].attributes.frequency, "few");
+  assert.equal(result.questionKey, "symptom:vomiting:blood");
+  assert.deepEqual(capturedAnswer, {
+    questionKey: "symptom:vomiting:frequency", symptomId: "vomiting", field: "frequency",
+    value: "few", evidenceText: patientText,
+  });
+});
+
 test("Phase 3A production entry recognizes abdominal pain during additional-symptom questioning", async () => {
   let state = phase3aState();
   state = await productionTranscriptTurn(state, "મને તાવ છે");
@@ -325,8 +402,9 @@ test("Phase 3A production entry clarifies a vague duration only once", async () 
   state = await productionTranscriptTurn(state, "થોડા સમયથી");
   assert.equal(symptomById(state, "fever")?.duration, null);
   assert.equal(state.result.questionKey, "symptom:fever:duration");
-  assert.match(state.result.assistantMessageEnglish, /^How long/);
-  assert.match(state.result.assistantMessage, /માફ કરશો/);
+  assert.match(state.result.assistantMessageEnglish, /hours, days, weeks, or months/);
+  assert.match(state.result.assistantMessageEnglish, /How long/);
+  assert.match(state.result.assistantMessage, /કલાક, દિવસ, અઠવાડિયા કે મહિનામાં/);
 
   state = await productionTranscriptTurn(state, "ખબર નથી");
   assert.equal(symptomById(state, "fever")?.duration, null);
@@ -336,6 +414,99 @@ test("Phase 3A production entry clarifies a vague duration only once", async () 
     state.result.completion.missingRequiredFields.map(({ questionKey }) => questionKey),
     ["symptom:fever:duration", "symptom:fever:severity"],
   );
+});
+
+function vomitingHeadacheFrequencyState() {
+  return {
+    patientTurns: 0,
+    conversation: [{
+      role: "assistant",
+      content: "તમને અંદાજે કેટલી વાર ઉલ્ટી થઈ છે?",
+      questionKey: "symptom:vomiting:frequency",
+      questionType: "symptom",
+    }],
+    symptoms: [
+      { id: "vomiting", present: true, duration: "1 day", severity: null,
+        attributes: { blood: false }, evidence: "ઉલટી થાય છે" },
+      { id: "headache", present: true, duration: null, severity: null,
+        attributes: {}, evidence: "માથું દુખે છે" },
+    ],
+  };
+}
+
+function assertQuestionAligned(result, questionKey, englishQuestion) {
+  assert.equal(result.questionKey, questionKey);
+  assert.match(result.assistantMessageEnglish, new RegExp(englishQuestion.replace(/[?]/g, "\\?")));
+}
+
+test("exact vomiting-frequency and headache-duration transcript retains the unresolved question", async () => {
+  let state = vomitingHeadacheFrequencyState();
+
+  state = await productionTranscriptTurn(state, "બહુ વાર");
+  assert.equal(symptomById(state, "vomiting").attributes.frequency, "many");
+  assert.equal(symptomById(state, "headache").duration, null);
+  assertQuestionAligned(state.result, "symptom:headache:duration", "How long have you had the headache?");
+
+  const evidenceBeforeInvalid = structuredClone(state.symptoms.map(({ evidence }) => evidence));
+  state = await productionTranscriptTurn(state, "3");
+  assert.equal(symptomById(state, "vomiting").attributes.frequency, "many");
+  assert.equal(symptomById(state, "headache").duration, null);
+  assert.deepEqual(state.symptoms.map(({ evidence }) => evidence), evidenceBeforeInvalid);
+  assertQuestionAligned(state.result, "symptom:headache:duration", "How long have you had the headache?");
+  assert.match(state.result.assistantMessageEnglish, /hours, days, weeks, or months/);
+
+  state = await productionTranscriptTurn(state, "3 દિવસથી");
+  assert.equal(symptomById(state, "headache").duration, "3 days");
+  assert.equal(symptomById(state, "vomiting").attributes.frequency, "many");
+  assertQuestionAligned(state.result, "symptom:headache:severity", "Is the headache mild, moderate, or severe?");
+});
+
+test("two invalid duration answers exhaust retention without filling the field", async () => {
+  let state = vomitingHeadacheFrequencyState();
+  state = await productionTranscriptTurn(state, "બહુ વાર");
+  state = await productionTranscriptTurn(state, "3");
+  assert.equal(state.result.questionKey, "symptom:headache:duration");
+  state = await productionTranscriptTurn(state, "4");
+  assert.equal(symptomById(state, "headache").duration, null);
+  assertQuestionAligned(state.result, "symptom:headache:severity", "Is the headache mild, moderate, or severe?");
+});
+
+test("a correction denying the current symptom permits deterministic recomputation", async () => {
+  let state = vomitingHeadacheFrequencyState();
+  state = await productionTranscriptTurn(state, "બહુ વાર");
+  assert.equal(state.result.questionKey, "symptom:headache:duration");
+  state = await productionTranscriptTurn(state, "હવે માથાનો દુખાવો નથી");
+  assert.equal(symptomById(state, "headache").present, false);
+  assert.equal(state.result.questionKey, "general:additionalSymptoms");
+});
+
+test("successful provider and development-v3 paths share unresolved-question retention", async () => {
+  const base = vomitingHeadacheFrequencyState();
+  const afterFrequency = await productionTranscriptTurn(base, "બહુ વાર");
+  const patientMessage = { role: "patient", content: "3", id: "shared-invalid" };
+  const input = {
+    patient: { language: "Gujarati" }, language: "Gujarati", patientMessage: "3",
+    conversation: [...afterFrequency.conversation, patientMessage],
+    existingSymptoms: afterFrequency.symptoms, vitals: {},
+  };
+  const providerResult = await generateConversationTurn(input, {
+    providerGenerator: async () => ({
+      text: JSON.stringify({ detectedLanguage: "Gujarati", patientReplyEnglish: "3",
+        symptoms: [], answeredInformation: [], conversationComplete: false, confidence: 0.8 }),
+      provider: "mock", model: "mock-provider",
+    }),
+  });
+  assertQuestionAligned(providerResult, "symptom:headache:duration", "How long have you had the headache?");
+
+  const { result: developmentResult } = await developmentTurn(
+    developmentInput("3", {
+      conversation: afterFrequency.conversation,
+      existingSymptoms: afterFrequency.symptoms,
+    }),
+    v3Interpretation({ needsClarification: true,
+      acknowledgementIntent: { type: "clarification_needed", evidenceText: null } })
+  );
+  assertQuestionAligned(developmentResult, "symptom:headache:duration", "How long have you had the headache?");
 });
 
 test("exact Gujarati correction and echo transcript preserves controller state after every turn", async () => {
@@ -429,6 +600,7 @@ test("development v2 integration preserves the exact original fever transcript s
     },
     {
       patient: "તમને તાવ કેટલા દિવસથી છે?",
+      expectedCalls: 0,
       interpretation: v2Interpretation({
         englishMeaning: "How many days have you had fever?", interactionType: "question_echo",
         interactionSignals: { answer: false, newInformation: false, correction: false, denial: false, patientQuestion: false, confusion: false, questionEcho: true, refusal: false, unknown: false },
@@ -452,8 +624,9 @@ test("development v2 integration preserves the exact original fever transcript s
 
   for (const turn of turns) {
     const input = developmentInput(turn.patient, { conversation, existingSymptoms: symptoms });
-    const { result, calls } = await developmentTurn(input, turn.interpretation);
-    assert.equal(calls, 1);
+    const { result, calls } = await developmentTurn(input, turn.interpretation,
+      turn.expectedCalls === 0 ? { fallbackGenerator: createConversationFallback } : {});
+    assert.equal(calls, turn.expectedCalls ?? 1);
     assert.notEqual(result.fallback, true);
     symptoms = result.symptoms;
     assert.equal(symptoms.find(({ id }) => id === "fever").present, turn.expectedPresent);
@@ -577,4 +750,106 @@ test("development v2 displayed deterministic question and stored key stay aligne
   assert.match(result.assistantMessage, /તમને તાવ કેટલા દિવસથી છે\?$/);
   assert.match(result.assistantMessageEnglish, /How long have you had the fever\?$/);
   assert.doesNotMatch(result.assistantMessage, /મોડેલ જવાબ વપરાશમાં ન લેવો/);
+});
+
+test("Phase 3B exact historical echo bypasses incorrect model classification", async () => {
+  const old = { role: "assistant", content: "તમને તાવ કેટલા દિવસથી છે?", questionKey: "symptom:fever:duration" };
+  const current = { role: "assistant", content: "બીજી તકલીફ છે?", questionKey: "general:additionalSymptoms" };
+  let interpreterCalls = 0;
+  let legacyProviderCalls = 0;
+  const symptoms = [{ id: "fever", present: false, duration: null, severity: null, attributes: {} }];
+  const result = await generateDevelopmentInterpreterTurn(developmentInput(old.content, {
+    conversation: [old, current], existingSymptoms: symptoms,
+  }), {
+    interpreterCall: async () => { interpreterCalls += 1; return { interpretation: v3Interpretation({
+      patientQuestion: { category: "other", evidenceText: old.content },
+    }) }; },
+    fallbackGenerator: async () => {
+      legacyProviderCalls += 1;
+      throw new Error("legacy/provider path must not run for an exact echo");
+    },
+  });
+  assert.equal(interpreterCalls, 0);
+  assert.equal(legacyProviderCalls, 0);
+  assert.deepEqual(result.symptoms.map(({ id, present, duration, severity, attributes }) =>
+    ({ id, present, duration, severity, attributes })), symptoms);
+  assert.equal(result.questionKey, current.questionKey);
+  assert.equal(result.answeredInformation.length, 0);
+  assert.equal(result.metadata.provider, "deterministic");
+});
+
+test("Phase 3B contextual answers and candidate alignment remain deterministic", async () => {
+  for (const frequencyText of ["2", "બે વખત"]) {
+    const question = { role: "assistant", content: "કેટલી વાર ઉલ્ટી થઈ?", questionKey: "symptom:vomiting:frequency" };
+    const input = developmentInput(frequencyText, { conversation: [question], existingSymptoms: [
+      { id: "vomiting", present: true, duration: "1 day", severity: null, attributes: {} },
+    ] });
+    const { result } = await developmentTurn(input, v3Interpretation({
+      suggestedQuestionKey: "symptom:fever:duration",
+      acknowledgementIntent: { type: "answer_received", evidenceText: frequencyText },
+    }));
+    assert.equal(result.symptoms[0].attributes.frequency, 2);
+    assert.equal(result.questionKey, "symptom:vomiting:blood");
+    assert.match(result.assistantMessageEnglish, /blood/i);
+  }
+});
+
+test("Phase 3B preserves independent symptoms, corrections, negation and safe acknowledgements", async () => {
+  const message = "હવે તાવ નથી પણ ઉધરસ છે";
+  const existing = [{ id: "fever", present: true, duration: null, severity: null, attributes: {} }];
+  const { result } = await developmentTurn(developmentInput(message, { existingSymptoms: existing }), v3Interpretation({
+    suggestedDialogueAction: "complete_for_nurse_review",
+    symptomAssertions: [
+      { symptomId: "fever", status: "denied", duration: null, severity: null, attributes: {}, evidenceText: "તાવ નથી" },
+      { symptomId: "cough", status: "present", duration: null, severity: null, attributes: {}, evidenceText: "ઉધરસ છે" },
+    ],
+    corrections: [{ symptomId: "fever", from: "present", to: "denied", evidenceText: "તાવ નથી" }],
+    acknowledgementIntent: { type: "correction_noted", evidenceText: "તાવ નથી" },
+  }));
+  assert.deepEqual(Object.fromEntries(result.symptoms.map(({ id, present }) => [id, present])), { fever: false, cough: true });
+  assert.equal(result.questionKey, "symptom:cough:duration");
+  assert.match(result.assistantMessage, /સુધારો નોંધાયો/);
+});
+
+test("Phase 3B patient process question uses fixed explanation while keeping new abdominal pain", async () => {
+  const message = "આ કેમ પૂછો છો? મને પેટમાં દુખાવો છે";
+  const { result } = await developmentTurn(developmentInput(message, {
+    conversation: [{ role: "assistant", content: "બીજી તકલીફ છે?", questionKey: "general:additionalSymptoms" }],
+  }), v3Interpretation({
+    suggestedDialogueAction: "complete_for_nurse_review",
+    patientQuestion: { category: "process", evidenceText: "આ કેમ પૂછો છો?" },
+    symptomAssertions: [{ symptomId: "abdominalPain", status: "present", duration: null, severity: null, attributes: {}, evidenceText: "પેટમાં દુખાવો છે" }],
+    acknowledgementIntent: { type: "patient_question_noted", evidenceText: "આ કેમ પૂછો છો?" },
+  }));
+  assert.equal(result.symptoms[0].id, "abdominalPain");
+  assert.equal(result.questionKey, "symptom:abdominalPain:duration");
+  assert.match(result.assistantMessage, /નર્સને/);
+});
+
+test("Phase 3B unsafe optional output does not replace safe controller behavior", async () => {
+  const message = "મને તાવ છે અને ઉધરસ છે";
+  const { result } = await developmentTurn(developmentInput(message), v3Interpretation({
+    suggestedQuestionKey: "invented:key",
+    symptomAssertions: [
+      { symptomId: "fever", status: "present", duration: null, severity: null, attributes: {}, evidenceText: "તાવ છે" },
+      { symptomId: "cough", status: "present", duration: null, severity: null, attributes: {}, evidenceText: "ઉધરસ છે" },
+    ],
+    acknowledgementIntent: null,
+  }));
+  assert.equal(result.questionKey, "symptom:fever:duration");
+  assert.match(result.assistantMessageEnglish, /How long have you had the fever\?$/);
+  assert.doesNotMatch(result.assistantMessage, /diagnosis|medicine/i);
+});
+
+test("Phase 3B provider failure falls back and deterministic safety overrides v3", async () => {
+  const fallback = { source: "production-fallback" };
+  assert.equal(await generateDevelopmentInterpreterTurn(developmentInput("અસ્પષ્ટ"), {
+    interpreterCall: async () => { throw new Error("provider failed"); }, fallbackGenerator: async () => fallback,
+  }), fallback);
+
+  const red = await developmentTurn(developmentInput("મને માથું દુખે છે", { vitals: { oxygen: 88 } }),
+    v3Interpretation({ symptomAssertions: [{ symptomId: "headache", status: "present", duration: null,
+      severity: null, attributes: {}, evidenceText: "માથું દુખે છે" }] }));
+  assert.equal(red.result.questionKey, null);
+  assert.equal(red.result.redFlags.interruptConversation, true);
 });
