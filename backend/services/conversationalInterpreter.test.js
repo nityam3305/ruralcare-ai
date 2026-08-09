@@ -6,7 +6,9 @@ import {
   buildInterpreterJsonSchema,
   buildInterpreterPrompt,
   buildInterpreterV3JsonSchema,
+  buildInterpreterV3OllamaPrompt,
   buildInterpreterV3Prompt,
+  callShadowProvider,
   classifyProviderError,
   compareShadowWithProduction,
   createInterpreterInput,
@@ -15,9 +17,14 @@ import {
   getInterpreterExamples,
   getInterpreterV3Examples,
   runConversationInterpreterShadow,
+  runValidatedConversationInterpreter,
   validateInterpreterOutput,
 } from "./conversationalInterpreter.js";
-import { CONVERSATIONAL_INTERPRETER_CONFIG } from "../config/constants.js";
+import {
+  CONVERSATIONAL_INTERPRETER_CONFIG,
+  CONVERSATIONAL_INTERPRETER_OFFLINE_CONFIG,
+  isLoopbackOllamaUrl,
+} from "../config/constants.js";
 import {
   assertOverlapAuditPassed,
   auditExampleFixtureOverlap,
@@ -37,6 +44,95 @@ const EVALUATION_FIXTURES = JSON.parse(await fs.readFile(
   new URL("../evaluation/conversationalInterpreterGujarati.fixtures.json", import.meta.url),
   "utf8"
 ));
+
+test("offline interpreter defaults safely and accepts only loopback Ollama URLs", () => {
+  assert.equal(CONVERSATIONAL_INTERPRETER_OFFLINE_CONFIG.enabled, false);
+  assert.equal(CONVERSATIONAL_INTERPRETER_OFFLINE_CONFIG.model, "gemma3:4b");
+  assert.equal(CONVERSATIONAL_INTERPRETER_OFFLINE_CONFIG.timeoutMs, 30000);
+  assert.equal(CONVERSATIONAL_INTERPRETER_OFFLINE_CONFIG.numPredict <= 900, true);
+  for (const url of ["http://localhost:11434", "http://127.0.0.1:11434", "http://[::1]:11434"]) {
+    assert.equal(isLoopbackOllamaUrl(url), true);
+  }
+  for (const url of ["https://ollama.example.com", "http://192.168.1.20:11434", "not-a-url"]) {
+    assert.equal(isLoopbackOllamaUrl(url), false);
+  }
+});
+
+test("Ollama v3 uses bounded local JSON generation once without reading Groq", async () => {
+  const originalFetch = globalThis.fetch;
+  const originalKey = process.env.CONVERSATIONAL_INTERPRETER_GROQ_API_KEY;
+  let calls = 0;
+  process.env.CONVERSATIONAL_INTERPRETER_GROQ_API_KEY = "x";
+  globalThis.fetch = async (_url, request) => {
+    calls += 1;
+    const body = JSON.parse(request.body);
+    assert.equal(body.model, "gemma3:4b");
+    assert.equal(body.format, "json");
+    assert.equal(body.keep_alive, "30m");
+    assert.equal(body.options.temperature, 0);
+    assert.equal(body.options.num_predict, 900);
+    assert.equal(body.options.num_ctx, 8192);
+    return { ok: true, json: async () => ({ response: "{}" }) };
+  };
+  try {
+    await callShadowProvider("local prompt", {
+      timeoutMs: 100,
+      provider: "ollama",
+      ollamaConfig: {
+        url: "http://127.0.0.1:11434", model: "gemma3:4b", keepAlive: "30m",
+        numPredict: 900, numCtx: 8192,
+      },
+    });
+    assert.equal(calls, 1);
+    await assert.rejects(() => callShadowProvider("local prompt", {
+      timeoutMs: 100, provider: "ollama",
+      ollamaConfig: { url: "http://10.0.0.5:11434", model: "gemma3:4b" },
+    }), { code: "OLLAMA_NON_LOCAL_URL" });
+    assert.equal(calls, 1);
+  } finally {
+    globalThis.fetch = originalFetch;
+    if (originalKey === undefined) delete process.env.CONVERSATIONAL_INTERPRETER_GROQ_API_KEY;
+    else process.env.CONVERSATIONAL_INTERPRETER_GROQ_API_KEY = originalKey;
+  }
+});
+
+test("offline v3 treats any partial clinical validation as an atomic failure", async () => {
+  const latestPatientMessage = "મને માથું દુખે છે";
+  const output = validV3({
+    symptomAssertions: [{ symptomId: "invented", status: "present", duration: null,
+      severity: null, attributes: {}, evidenceText: latestPatientMessage }],
+  });
+  await assert.rejects(() => runValidatedConversationInterpreter({
+    input: { patientMessage: latestPatientMessage, conversation: [], existingSymptoms: [] },
+    timeoutMs: 100, provider: "ollama", schemaVersion: 3,
+    providerCall: async (prompt) => {
+      assert.match(prompt, /running locally/);
+      return { text: JSON.stringify(output), provider: "ollama", model: "gemma3:4b" };
+    },
+  }), { code: "INTERPRETER_VALIDATION_FAILED" });
+  assert.match(buildInterpreterV3OllamaPrompt(createInterpreterInput({
+    patientMessage: latestPatientMessage, conversation: [], existingSymptoms: [],
+  })), /CANONICAL SCHEMA V3/);
+});
+
+test("local v3 evaluation scores canonical signals without requiring model-written replies", () => {
+  const score = scoreCase(validV3({
+    interactionSignals: { answer: true, newInformation: false, correction: false,
+      denial: false, patientQuestion: false, confusion: false, questionEcho: false,
+      refusal: false, unknown: false },
+    questionReference: { questionKey: "symptom:vomiting:frequency", isEcho: false, answersQuestion: true },
+    questionAnswer: { questionKey: "symptom:vomiting:frequency", answerType: "frequency",
+      value: 2, evidenceText: "બે વખત" },
+  }), {
+    interactionType: "answer", assertions: [], correction: null,
+    answersQuestion: true, isEcho: false, needsClarification: false,
+    questionAnswer: { questionKey: "symptom:vomiting:frequency", answerType: "frequency", value: 2 },
+  });
+  assert.equal(score.intent, true);
+  assert.equal(score.questionAnswerValue, true);
+  assert.equal(score.gujaratiReply, null);
+  assert.equal(score.englishReply, null);
+});
 
 function validOutput(overrides = {}) {
   return {

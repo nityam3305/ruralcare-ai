@@ -5,9 +5,12 @@ import { fileURLToPath } from "node:url";
 import {
   buildInterpreterJsonSchema,
   buildInterpreterPrompt,
+  buildInterpreterV3JsonSchema,
+  buildInterpreterV3OllamaPrompt,
   callShadowProvider,
   classifyProviderError,
   getInterpreterExamples,
+  getInterpreterV3Examples,
   validateInterpreterOutput,
 } from "../services/conversationalInterpreter.js";
 import { SYMPTOM_CATALOG } from "../config/symptomCatalog.js";
@@ -327,8 +330,16 @@ function hasEnglish(text) {
 export function scoreCase(interpretation, expected) {
   const correction = expected.correction;
   const deniedAssertions = expected.assertions.filter(({ status }) => status === "denied");
+  const primaryIntent = interpretation.schemaVersion === 3
+    ? [
+        ["refusal", "refusal"], ["confusion", "confusion"], ["questionEcho", "question_echo"],
+        ["patientQuestion", "patient_question"], ["correction", "correction"], ["answer", "answer"],
+        ["denial", "denial"], ["newInformation", "new_information"], ["unknown", "unknown"],
+      ].find(([signal]) => interpretation.interactionSignals?.[signal] === true)?.[1]
+    : interpretation.interactionType;
+  const reply = interpretation.reply;
   return {
-    intent: interpretation.interactionType === expected.interactionType,
+    intent: primaryIntent === expected.interactionType,
     assertion: sameAssertions(interpretation.symptomAssertions, expected.assertions),
     negation: deniedAssertions.length ? deniedAssertions
       .every((item) => interpretation.symptomAssertions.some((actual) =>
@@ -339,8 +350,8 @@ export function scoreCase(interpretation, expected) {
       : null,
     answeredQuestion: interpretation.questionReference.answersQuestion === expected.answersQuestion,
     echo: interpretation.questionReference.isEcho === expected.isEcho,
-    gujaratiReply: hasGujarati(interpretation.reply.gujarati) && !hasEnglish(interpretation.reply.gujarati),
-    englishReply: hasEnglish(interpretation.reply.english) && !hasGujarati(interpretation.reply.english),
+    gujaratiReply: reply ? hasGujarati(reply.gujarati) && !hasEnglish(reply.gujarati) : null,
+    englishReply: reply ? hasEnglish(reply.english) && !hasGujarati(reply.english) : null,
     needsClarification: interpretation.needsClarification === Boolean(expected.needsClarification),
     questionAnswerValue: Object.hasOwn(expected, "questionAnswer")
       ? expected.questionAnswer === null
@@ -467,6 +478,13 @@ async function run() {
     return;
   }
   const allowedSymptoms = Object.values(SYMPTOM_CATALOG).map(({ id, displayName }) => ({ id, displayName }));
+  const provider = process.env.CONVERSATIONAL_INTERPRETER_EVALUATION_PROVIDER || "groq";
+  if (!["groq", "ollama"].includes(provider)) {
+    console.error(JSON.stringify({ code: "UNSUPPORTED_EVALUATION_PROVIDER" }));
+    process.exitCode = 4;
+    return;
+  }
+  const useOfflineV3 = provider === "ollama";
   const preparedCases = fixtures.map((fixture) => {
     const input = {
       recentConversation: fixture.recentConversation,
@@ -474,12 +492,20 @@ async function run() {
       latestPatientMessage: fixture.latestPatientMessage,
       currentUnresolvedQuestion: [...fixture.recentConversation].reverse()
         .find((item) => item.role === "assistant" && item.questionKey) || null,
+      deterministicAnswer: null,
+      candidateQuestions: [],
       allowedSymptoms,
     };
-    return { fixture, input, prompt: buildInterpreterPrompt(input) };
+    return {
+      fixture,
+      input,
+      prompt: useOfflineV3
+        ? buildInterpreterV3OllamaPrompt(input)
+        : buildInterpreterPrompt(input),
+    };
   });
   const overlapAudit = auditExampleFixtureOverlap({
-    examples: getInterpreterExamples(),
+    examples: useOfflineV3 ? getInterpreterV3Examples() : getInterpreterExamples(),
     fixtures: fixtureDocument.cases,
     prompts: preparedCases.map(({ prompt }) => prompt),
   });
@@ -509,7 +535,6 @@ async function run() {
     process.exitCode = 4;
     return;
   }
-  const provider = process.env.CONVERSATIONAL_INTERPRETER_EVALUATION_PROVIDER || "groq";
   if (provider === "groq" && !process.env.CONVERSATIONAL_INTERPRETER_GROQ_API_KEY) {
     console.error("Live Groq evaluation skipped: CONVERSATIONAL_INTERPRETER_GROQ_API_KEY is not configured.");
     process.exitCode = 3;
@@ -536,12 +561,15 @@ async function run() {
     try {
       const promptSize = measurePrompt(prompt);
       promptSizes.push(promptSize);
-      const responseSchema = buildInterpreterJsonSchema(allowedSymptoms);
-      const providerResult = await callWithSingleRateLimitRetry({
-        pacingMs,
-        maxRateLimitWaitMs,
-        call: () => callShadowProvider(prompt, { timeoutMs, provider, responseSchema }),
-      });
+      const responseSchema = useOfflineV3
+        ? buildInterpreterV3JsonSchema(allowedSymptoms)
+        : buildInterpreterJsonSchema(allowedSymptoms);
+      const providerCall = () => callShadowProvider(prompt, { timeoutMs, provider, responseSchema });
+      const providerResult = useOfflineV3
+        ? await callWithSingleRateLimitRetry({
+            pacingMs, maxRateLimitWaitMs: -1, call: providerCall,
+          })
+        : await callWithSingleRateLimitRetry({ pacingMs, maxRateLimitWaitMs, call: providerCall });
       latencies.push(...providerResult.attempts.map(({ latencyMs }) => latencyMs));
       if (!providerResult.response) {
         providerFailures += 1;
@@ -570,6 +598,7 @@ async function run() {
         latestPatientMessage: fixture.latestPatientMessage,
         recentConversation: fixture.recentConversation,
         currentUnresolvedQuestion: input.currentUnresolvedQuestion,
+        candidateQuestions: input.candidateQuestions,
       });
       if (validation.status !== "valid") {
         validationFailures += 1;

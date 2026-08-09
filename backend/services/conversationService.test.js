@@ -8,11 +8,13 @@ import {
 } from "./conversationService.js";
 import {
   CONVERSATIONAL_INTERPRETER_DEVELOPMENT_CONFIG,
+  CONVERSATIONAL_INTERPRETER_OFFLINE_CONFIG,
   resolveDevelopmentInterpreterEnabled,
 } from "../config/constants.js";
 
 test("development interpreter integration defaults to disabled", () => {
   assert.equal(CONVERSATIONAL_INTERPRETER_DEVELOPMENT_CONFIG.enabled, false);
+  assert.equal(CONVERSATIONAL_INTERPRETER_OFFLINE_CONFIG.enabled, false);
 });
 
 test("development interpreter requires both opt-in flags in production", () => {
@@ -852,4 +854,51 @@ test("Phase 3B provider failure falls back and deterministic safety overrides v3
       severity: null, attributes: {}, evidenceText: "માથું દુખે છે" }] }));
   assert.equal(red.result.questionKey, null);
   assert.equal(red.result.redFlags.interruptConversation, true);
+});
+
+test("offline controller is retry-free and bypasses every cloud-capable fallback", async () => {
+  const input = developmentInput("મને તાવ છે");
+  const before = structuredClone(input);
+  const failures = ["timeout", "connection", "malformed JSON", "uncertainty", "unknown ID", "conflict"];
+  for (const failure of failures) {
+    let ollamaCalls = 0;
+    let cloudFallbackCalls = 0;
+    const result = await generateDevelopmentInterpreterTurn(input, {
+      provider: "ollama",
+      interpreterCall: async ({ provider }) => {
+        ollamaCalls += 1;
+        assert.equal(provider, "ollama");
+        throw new Error(failure);
+      },
+      fallbackGenerator: async () => {
+        cloudFallbackCalls += 1;
+        throw new Error("offline mode reached a cloud-capable fallback");
+      },
+    });
+    assert.equal(ollamaCalls, 1);
+    assert.equal(cloudFallbackCalls, 0);
+    assert.equal(result.metadata.source, "deterministic-fallback");
+    assert.equal(result.questionKey, "symptom:fever:duration");
+    assert.equal(result.symptoms.find(({ id }) => id === "fever")?.present, true);
+    assert.deepEqual(input, before);
+  }
+});
+
+test("online and offline valid v3 interpretations produce equivalent deterministic state", async () => {
+  const input = developmentInput("મને તાવ છે");
+  const interpretation = v3Interpretation({
+    symptomAssertions: [{ symptomId: "fever", status: "present", duration: null,
+      severity: null, attributes: {}, evidenceText: "મને તાવ છે" }],
+  });
+  const run = (provider) => generateDevelopmentInterpreterTurn(input, {
+    provider,
+    interpreterCall: async ({ provider: received }) => ({
+      interpretation, provider: received, model: `${received}-test`,
+    }),
+  });
+  const [online, offline] = await Promise.all([run("groq"), run("ollama")]);
+  assert.deepEqual(offline.symptoms, online.symptoms);
+  assert.equal(offline.questionKey, online.questionKey);
+  assert.equal(offline.assistantMessage, online.assistantMessage);
+  assert.match(offline.assistantMessage, /તાવ/);
 });

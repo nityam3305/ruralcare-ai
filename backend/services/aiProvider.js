@@ -1,6 +1,10 @@
 import Groq from "groq-sdk";
 
-import { OLLAMA_CONFIG } from "../config/constants.js";
+import {
+  CONVERSATIONAL_INTERPRETER_OFFLINE_CONFIG,
+  OLLAMA_CONFIG,
+  isLoopbackOllamaUrl,
+} from "../config/constants.js";
 
 const DEFAULT_GROQ_MODEL = "llama-3.3-70b-versatile";
 const DEFAULT_GROQ_TIMEOUT_MS = 10000;
@@ -56,6 +60,10 @@ async function generateWithGroq({ prompt, systemPrompt, maxTokens }) {
 }
 
 async function generateWithOllama({ prompt, ollamaTimeoutMs }) {
+  if (CONVERSATIONAL_INTERPRETER_OFFLINE_CONFIG.enabled &&
+      !isLoopbackOllamaUrl(OLLAMA_CONFIG.url)) {
+    throw new Error("Offline Ollama URL must be loopback-only.");
+  }
   const controller = new AbortController();
   const timeoutMs = positiveNumber(
     ollamaTimeoutMs,
@@ -123,6 +131,11 @@ export async function generateJsonWithProviders({
   ollamaTimeoutMs,
   validateResult,
 }) {
+  if (CONVERSATIONAL_INTERPRETER_OFFLINE_CONFIG.enabled) {
+    const result = await generateWithOllama({ prompt, ollamaTimeoutMs });
+    await validateResult?.(result);
+    return result;
+  }
   const providerErrors = {};
 
   try {

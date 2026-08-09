@@ -1796,7 +1796,7 @@ export async function generateDevelopmentInterpreterTurn(input, {
                 candidateQuestions,
             },
             timeoutMs,
-            provider: "groq",
+            provider,
             schemaVersion: 3,
         });
         const interpretation = interpreterResult.interpretation;
@@ -1969,7 +1969,9 @@ export async function generateDevelopmentInterpreterTurn(input, {
             },
         };
     } catch {
-        return fallbackGenerator(input);
+        return provider === "ollama"
+            ? createConversationFallback(input)
+            : fallbackGenerator(input);
     }
 }
 

@@ -8,6 +8,7 @@ import {
 
 import {
   CONVERSATIONAL_INTERPRETER_DEVELOPMENT_CONFIG,
+  CONVERSATIONAL_INTERPRETER_OFFLINE_CONFIG,
   SAFETY_NOTICE,
 } from "../config/constants.js";
 
@@ -243,17 +244,24 @@ router.post(
     };
 
     try {
+      const offlineInterpreterEnabled =
+        CONVERSATIONAL_INTERPRETER_OFFLINE_CONFIG.enabled;
       const developmentInterpreterEnabled =
         CONVERSATIONAL_INTERPRETER_DEVELOPMENT_CONFIG.enabled;
 
-      const result = developmentInterpreterEnabled
+      const result = offlineInterpreterEnabled
+        ? await generateDevelopmentInterpreterTurn(input, {
+            timeoutMs: CONVERSATIONAL_INTERPRETER_OFFLINE_CONFIG.timeoutMs,
+            provider: "ollama",
+          })
+        : developmentInterpreterEnabled
         ? await generateDevelopmentInterpreterTurn(input, {
             timeoutMs: CONVERSATIONAL_INTERPRETER_DEVELOPMENT_CONFIG.timeoutMs,
             provider: CONVERSATIONAL_INTERPRETER_DEVELOPMENT_CONFIG.provider,
           })
         : await generateConversationTurn(input);
 
-      if (!developmentInterpreterEnabled) {
+      if (!offlineInterpreterEnabled && !developmentInterpreterEnabled) {
         await runConversationInterpreterShadow({
           input,
           productionResult: result,
@@ -298,7 +306,8 @@ router.post(
             input
           );
 
-        if (!CONVERSATIONAL_INTERPRETER_DEVELOPMENT_CONFIG.enabled) {
+        if (!CONVERSATIONAL_INTERPRETER_OFFLINE_CONFIG.enabled &&
+            !CONVERSATIONAL_INTERPRETER_DEVELOPMENT_CONFIG.enabled) {
           await runConversationInterpreterShadow({
             input,
             productionResult: fallback,

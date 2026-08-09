@@ -2,7 +2,8 @@ import Groq from "groq-sdk";
 
 import {
   CONVERSATIONAL_INTERPRETER_CONFIG,
-  OLLAMA_CONFIG,
+  CONVERSATIONAL_INTERPRETER_OFFLINE_CONFIG,
+  isLoopbackOllamaUrl,
 } from "../config/constants.js";
 import { SYMPTOM_CATALOG } from "../config/symptomCatalog.js";
 import { validateFieldAnswer } from "./answerValidator.js";
@@ -759,6 +760,18 @@ export function buildInterpreterV3Prompt(input) {
   ].join("\n\n");
 }
 
+export function buildInterpreterV3OllamaPrompt(input) {
+  const schema = buildInterpreterV3JsonSchema(input.allowedSymptoms);
+  return [
+    "You are a Gujarati clinical conversation interpreter running locally. Return JSON only. Interpret context; never diagnose, treat, triage, assign urgency, or invent facts.",
+    "Use the latest patient message, unresolved question, deterministic contextual answer, current symptoms, recent role/key history, and ordered candidate questions. A contextual answer does not independently assert a symptom. Split clauses so negation stays local. Corrections need one exact current-state correction and one matching assertion. Preserve mixed patient questions and clinical facts. Ground every assertion, answer, correction, patient question, unmapped finding, and acknowledgement intent in an exact latest-message substring.",
+    "Numeric frequency stays numeric; complete qualitative frequency expressions map only to few/many. Duration needs a time unit or independently canonicalizable expression. Unknown or uncertain findings never enter supported symptom assertions. Unsupported complaints belong only in unmappedFindings. Suggest only a supplied candidate key. suggested fields are non-authoritative. No prose outside JSON.",
+    `CANONICAL SCHEMA V3\n${JSON.stringify(schema)}`,
+    `CANONICAL MEANING EXAMPLES\n${JSON.stringify(getInterpreterV3Examples())}`,
+    `CURRENT TURN\n${JSON.stringify(input)}`,
+  ].join("\n\n");
+}
+
 export function buildInterpreterJsonSchema(allowedSymptoms = []) {
   const symptomIds = allowedSymptoms.map(({ id }) => cleanString(id)).filter(Boolean);
   const nullableString = { anyOf: [{ type: "string", minLength: 1 }, { type: "null" }] };
@@ -1123,23 +1136,36 @@ export function emitShadowEvent(event, sink = console.info) {
   sink(JSON.stringify(event));
 }
 
-export async function callShadowProvider(prompt, { timeoutMs, provider = "groq", responseSchema = null } = {}) {
+export async function callShadowProvider(prompt, {
+  timeoutMs, provider = "groq", responseSchema = null,
+  ollamaConfig = CONVERSATIONAL_INTERPRETER_OFFLINE_CONFIG,
+} = {}) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     if (provider === "ollama") {
-      const response = await fetch(`${OLLAMA_CONFIG.url}/api/generate`, {
+      if (!isLoopbackOllamaUrl(ollamaConfig.url)) {
+        const error = new Error("Offline Ollama URL must be loopback-only.");
+        error.code = "OLLAMA_NON_LOCAL_URL";
+        throw error;
+      }
+      const response = await fetch(`${ollamaConfig.url}/api/generate`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          model: OLLAMA_CONFIG.model, prompt, stream: false, format: "json",
-          options: { temperature: 0, seed: 42 },
+          model: ollamaConfig.model, prompt, stream: false, format: "json",
+          keep_alive: ollamaConfig.keepAlive,
+          options: {
+            temperature: 0, seed: 42,
+            num_predict: Math.min(900, ollamaConfig.numPredict),
+            num_ctx: ollamaConfig.numCtx,
+          },
         }),
         signal: controller.signal,
       });
       if (!response.ok) throw new Error(`Ollama status ${response.status}`);
       const raw = await response.json();
-      return { text: raw.response, provider: "ollama", model: OLLAMA_CONFIG.model };
+      return { text: raw.response, provider: "ollama", model: ollamaConfig.model };
     }
     const apiKey = cleanString(process.env.CONVERSATIONAL_INTERPRETER_GROQ_API_KEY);
     if (!apiKey) {
@@ -1178,7 +1204,9 @@ export async function runValidatedConversationInterpreter({
 }) {
   const interpreterInput = createInterpreterInput(input);
   const prompt = schemaVersion === 3
-    ? buildInterpreterV3Prompt(clone(interpreterInput))
+    ? provider === "ollama"
+      ? buildInterpreterV3OllamaPrompt(clone(interpreterInput))
+      : buildInterpreterV3Prompt(clone(interpreterInput))
     : buildInterpreterPrompt(clone(interpreterInput));
   const responseSchema = schemaVersion === 3
     ? buildInterpreterV3JsonSchema(interpreterInput.allowedSymptoms)
@@ -1206,6 +1234,12 @@ export async function runValidatedConversationInterpreter({
   });
   if (validation.structural || !validation.interpretation || validation.interpretation.schemaVersion !== schemaVersion) {
     const error = new Error("The conversational interpreter response failed validation.");
+    error.code = "INTERPRETER_VALIDATION_FAILED";
+    error.warningCodes = validation.warnings.map(({ code }) => code);
+    throw error;
+  }
+  if (provider === "ollama" && validation.status !== "valid") {
+    const error = new Error("The offline interpreter response was not fully consistent.");
     error.code = "INTERPRETER_VALIDATION_FAILED";
     error.warningCodes = validation.warnings.map(({ code }) => code);
     throw error;

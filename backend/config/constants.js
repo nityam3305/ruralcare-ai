@@ -21,6 +21,25 @@ function readPositiveNumber(value, fallback) {
   return Number.isFinite(number) && number > 0 ? number : fallback;
 }
 
+function readBoundedInteger(value, fallback, maximum) {
+  const number = Number(value);
+  return Number.isInteger(number) && number > 0
+    ? Math.min(number, maximum)
+    : fallback;
+}
+
+export function isLoopbackOllamaUrl(value) {
+  try {
+    const url = new URL(value);
+    const hostname = url.hostname.replace(/^\[|\]$/g, "").toLowerCase();
+    return (url.protocol === "http:" || url.protocol === "https:") &&
+      !url.username && !url.password &&
+      ["localhost", "127.0.0.1", "::1"].includes(hostname);
+  } catch {
+    return false;
+  }
+}
+
 function readRate(value, fallback) {
   const number = Number(value);
   return Number.isFinite(number)
@@ -86,6 +105,33 @@ export const OLLAMA_CONFIG = {
     temperature: 0.1,
     topP: 0.9,
   },
+};
+
+export const CONVERSATIONAL_INTERPRETER_OFFLINE_CONFIG = {
+  enabled: readBoolean(process.env.RURALCARE_OFFLINE_MODE_ENABLED, false),
+  url: process.env.OLLAMA_URL || "http://127.0.0.1:11434",
+  model: process.env.CONVERSATIONAL_INTERPRETER_OLLAMA_MODEL || "gemma3:4b",
+  timeoutMs: readBoundedInteger(
+    process.env.CONVERSATIONAL_INTERPRETER_OLLAMA_TIMEOUT_MS,
+    30000,
+    60000
+  ),
+  numPredict: readBoundedInteger(
+    process.env.CONVERSATIONAL_INTERPRETER_OLLAMA_NUM_PREDICT,
+    900,
+    900
+  ),
+  numCtx: readBoundedInteger(
+    process.env.CONVERSATIONAL_INTERPRETER_OLLAMA_NUM_CTX,
+    8192,
+    32768
+  ),
+  temperature: 0,
+  keepAlive: `${readBoundedInteger(
+    process.env.CONVERSATIONAL_INTERPRETER_OLLAMA_KEEP_ALIVE_MINUTES,
+    30,
+    60
+  )}m`,
 };
 
 export const PRIORITIES = {
