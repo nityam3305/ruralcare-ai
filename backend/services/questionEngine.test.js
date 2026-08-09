@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { getNextQuestion } from "./questionEngine.js";
+import { getCandidateQuestions, getNextQuestion } from "./questionEngine.js";
 
 function symptom(id, overrides = {}) {
   return {
@@ -142,4 +142,112 @@ test("present/denied corrections change which symptoms receive follow-ups", () =
     conversation: [patient("હવે તાવ છે; ઉધરસ નથી")],
   });
   assert.equal(deniedToPresent?.questionKey, "symptom:fever:duration");
+});
+
+test("candidate questions expose only the first eligible follow-up per symptom", () => {
+  const candidates = getCandidateQuestions({
+    symptoms: [
+      symptom("fever"),
+      symptom("vomiting"),
+    ],
+    conversation: [],
+  });
+
+  assert.deepEqual(candidates.map(({ questionKey }) => questionKey), [
+    "symptom:vomiting:duration",
+    "symptom:fever:duration",
+  ]);
+});
+
+test("answering a field advances only that symptom candidate", () => {
+  const candidates = getCandidateQuestions({
+    symptoms: [
+      symptom("fever"),
+      symptom("vomiting", { duration: "1 day" }),
+    ],
+    conversation: [],
+  });
+  assert.deepEqual(candidates.map(({ questionKey }) => questionKey), [
+    "symptom:vomiting:frequency",
+    "symptom:fever:duration",
+  ]);
+});
+
+test("candidate questions expose the deterministic general question only after required fields", () => {
+  const candidates = getCandidateQuestions({
+    symptoms: [symptom("fever", { duration: "2 days", severity: "mild" })],
+    conversation: [],
+  });
+  assert.deepEqual(candidates.map(({ questionKey }) => questionKey), [
+    "general:additionalSymptoms",
+  ]);
+});
+
+test("a required field gets one clarification attempt before candidates advance", () => {
+  const assessment = {
+    symptoms: [symptom("fever")],
+    conversation: [
+      assistant("symptom:fever:duration"),
+      patient("અસ્પષ્ટ"),
+      assistant("symptom:fever:duration"),
+      patient("ખબર નથી"),
+    ],
+  };
+  assert.equal(getNextQuestion(assessment)?.questionKey, "symptom:fever:severity");
+  assert.deepEqual(getCandidateQuestions(assessment).map(({ questionKey }) => questionKey), [
+    "symptom:fever:severity",
+  ]);
+});
+
+test("an answered additional-symptoms question is not resurrected", () => {
+  const candidates = getCandidateQuestions({
+    symptoms: [symptom("fever", { duration: "2 days", severity: "mild" })],
+    conversation: [
+      assistant("general:additionalSymptoms"),
+      patient("ના"),
+    ],
+  });
+  assert.deepEqual(candidates, []);
+});
+
+test("completion-eligible state has no candidate questions", () => {
+  const candidates = getCandidateQuestions({
+    symptoms: [symptom("fever", { duration: "2 days", severity: "mild" })],
+    conversation: [
+      assistant("symptom:fever:duration"),
+      patient("બે દિવસથી"),
+      assistant("symptom:fever:severity"),
+      patient("હળવો"),
+      assistant("general:additionalSymptoms"),
+      patient("બીજું કંઈ નથી"),
+    ],
+  });
+  assert.deepEqual(candidates, []);
+});
+
+test("candidate limits preserve deterministic cross-symptom ordering", () => {
+  const candidates = getCandidateQuestions({
+    symptoms: [symptom("cough"), symptom("fever"), symptom("vomiting")],
+    conversation: [],
+  }, { limit: 2 });
+  assert.deepEqual(candidates.map(({ questionKey }) => questionKey), [
+    "symptom:vomiting:duration",
+    "symptom:fever:duration",
+  ]);
+});
+
+test("two asks separated by a patient process question exhaust the clarification attempt", () => {
+  const assessment = {
+    symptoms: [symptom("fever")],
+    conversation: [
+      assistant("symptom:fever:duration"),
+      patient("તમે આ કેમ પૂછો છો?"),
+      assistant("symptom:fever:duration"),
+      patient("ખબર નથી"),
+    ],
+  };
+  assert.equal(getNextQuestion(assessment)?.questionKey, "symptom:fever:severity");
+  assert.deepEqual(getCandidateQuestions(assessment).map(({ questionKey }) => questionKey), [
+    "symptom:fever:severity",
+  ]);
 });

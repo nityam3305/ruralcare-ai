@@ -3,6 +3,7 @@ import test from "node:test";
 
 import {
   createConversationFallback,
+  generateConversationTurn,
   generateDevelopmentInterpreterTurn,
 } from "./conversationService.js";
 import {
@@ -160,6 +161,182 @@ async function transcriptTurn(state, content) {
     result,
   };
 }
+
+async function productionTranscriptTurn(state, content) {
+  const patientMessage = {
+    role: "patient",
+    content,
+    id: `phase-3a-patient-${state.patientTurns + 1}`,
+    timestamp: `2026-08-08T12:${String(state.patientTurns).padStart(2, "0")}:00.000Z`,
+  };
+  const conversation = [...state.conversation, patientMessage];
+  const result = await generateConversationTurn({
+    patient: { language: "Gujarati" },
+    language: "Gujarati",
+    patientMessage: content,
+    conversation,
+    existingSymptoms: state.symptoms,
+    vitals: {},
+  }, {
+    providerGenerator: async () => {
+      const error = new Error("deterministic Phase 3A test provider unavailable");
+      error.providerErrors = { test: "unavailable" };
+      throw error;
+    },
+  });
+  const assistant = {
+    role: "assistant",
+    content: result.assistantMessage,
+    questionKey: result.questionKey,
+    questionType: result.questionType,
+  };
+  return {
+    patientTurns: state.patientTurns + 1,
+    conversation: [...conversation, assistant],
+    symptoms: result.symptoms,
+    result,
+  };
+}
+
+function phase3aState() {
+  return { patientTurns: 0, conversation: [], symptoms: [] };
+}
+
+function symptomById(state, id) {
+  return state.symptoms.find((symptom) => symptom.id === id);
+}
+
+test("Phase 3A production entry accepts vomiting frequency as bare 2", async () => {
+  let state = phase3aState();
+  state = await productionTranscriptTurn(state, "મને ઉલ્ટી થાય છે");
+  assert.equal(symptomById(state, "vomiting")?.present, true);
+  assert.equal(state.result.questionKey, "symptom:vomiting:duration");
+
+  state = await productionTranscriptTurn(state, "બે દિવસથી");
+  assert.equal(symptomById(state, "vomiting")?.duration, "2 days");
+  assert.equal(state.result.questionKey, "symptom:vomiting:frequency");
+
+  state = await productionTranscriptTurn(state, "2");
+  assert.equal(symptomById(state, "vomiting")?.attributes.frequency, 2);
+  assert.equal(state.result.questionKey, "symptom:vomiting:blood");
+
+  state = await productionTranscriptTurn(state, "નથી");
+  assert.equal(symptomById(state, "vomiting")?.attributes.blood, false);
+  assert.equal(state.result.questionKey, "general:additionalSymptoms");
+});
+
+test("Phase 3A production entry does not treat a bare number as the wrong question type", async () => {
+  let state = phase3aState();
+  state = await productionTranscriptTurn(state, "મને ઉલ્ટી થાય છે");
+  assert.equal(state.result.questionKey, "symptom:vomiting:duration");
+  state = await productionTranscriptTurn(state, "2");
+  assert.equal(symptomById(state, "vomiting")?.duration, null);
+  assert.equal(symptomById(state, "vomiting")?.attributes.frequency, undefined);
+  assert.equal(state.result.questionKey, "symptom:vomiting:duration");
+});
+
+test("Phase 3A production entry accepts vomiting frequency as બે વખત", async () => {
+  let state = phase3aState();
+  state = await productionTranscriptTurn(state, "મને ઉલ્ટી થાય છે");
+  assert.equal(state.result.questionKey, "symptom:vomiting:duration");
+  state = await productionTranscriptTurn(state, "બે દિવસથી");
+  assert.equal(state.result.questionKey, "symptom:vomiting:frequency");
+  state = await productionTranscriptTurn(state, "બે વખત");
+  assert.equal(symptomById(state, "vomiting")?.attributes.frequency, 2);
+  assert.equal(state.result.questionKey, "symptom:vomiting:blood");
+});
+
+test("Phase 3A production entry recognizes abdominal pain during additional-symptom questioning", async () => {
+  let state = phase3aState();
+  state = await productionTranscriptTurn(state, "મને તાવ છે");
+  assert.equal(state.result.questionKey, "symptom:fever:duration");
+  state = await productionTranscriptTurn(state, "બે દિવસથી");
+  assert.equal(state.result.questionKey, "symptom:fever:severity");
+  state = await productionTranscriptTurn(state, "હળવો");
+  assert.equal(state.result.questionKey, "general:additionalSymptoms");
+  state = await productionTranscriptTurn(state, "મને પેટમાં દુખાવો છે");
+  assert.equal(symptomById(state, "abdominalPain")?.present, true);
+  assert.equal(state.result.questionKey, "symptom:abdominalPain:duration");
+});
+
+test("production entry canonicalizes abdominal-pain severity સખત without repeating severity", async () => {
+  let state = phase3aState();
+  state = await productionTranscriptTurn(state, "મને પેટમાં દુખાવો છે");
+  assert.equal(symptomById(state, "abdominalPain")?.present, true);
+  assert.equal(state.result.questionKey, "symptom:abdominalPain:duration");
+
+  state = await productionTranscriptTurn(state, "બે દિવસથી");
+  assert.equal(symptomById(state, "abdominalPain")?.duration, "2 days");
+  assert.equal(state.result.questionKey, "symptom:abdominalPain:severity");
+
+  state = await productionTranscriptTurn(state, "સખત");
+  assert.equal(symptomById(state, "abdominalPain")?.severity, "severe");
+  assert.equal(state.result.answeredInformation[0]?.value, "severe");
+  assert.equal(state.conversation.at(-2)?.content, "સખત");
+  assert.equal(state.result.questionKey, "symptom:abdominalPain:location");
+  assert.notEqual(state.result.questionKey, "symptom:abdominalPain:severity");
+});
+
+test("Phase 3A production entry treats પેટ માં and પેટમાં as the same symptom", async () => {
+  for (const wording of ["મને પેટ માં દુખાવો છે", "મને પેટમાં દુખાવો છે"]) {
+    let state = phase3aState();
+    state = await productionTranscriptTurn(state, wording);
+    assert.deepEqual(state.symptoms.map(({ id, present }) => ({ id, present })), [
+      { id: "abdominalPain", present: true },
+    ]);
+    assert.equal(state.result.questionKey, "symptom:abdominalPain:duration");
+  }
+});
+
+test("Phase 3A production entry preserves fever present-to-denied correction", async () => {
+  let state = phase3aState();
+  state = await productionTranscriptTurn(state, "મને તાવ છે");
+  assert.equal(symptomById(state, "fever")?.present, true);
+  assert.equal(state.result.questionKey, "symptom:fever:duration");
+  state = await productionTranscriptTurn(state, "હવે તાવ નથી");
+  assert.equal(symptomById(state, "fever")?.present, false);
+  assert.equal(symptomById(state, "fever")?.correctionCount, 1);
+  assert.equal(state.result.questionKey, "general:additionalSymptoms");
+});
+
+test("Phase 3A production entry preserves multi-symptom clause negation", async () => {
+  let state = phase3aState();
+  state = await productionTranscriptTurn(state, "મને તાવ છે પણ ઉધરસ નથી");
+  assert.equal(symptomById(state, "fever")?.present, true);
+  assert.equal(symptomById(state, "cough")?.present, false);
+  assert.equal(state.result.questionKey, "symptom:fever:duration");
+});
+
+test("Phase 3A production entry keeps a patient why-question from changing clinical state", async () => {
+  let state = phase3aState();
+  state = await productionTranscriptTurn(state, "મને તાવ છે");
+  const before = structuredClone(state.symptoms);
+  assert.equal(state.result.questionKey, "symptom:fever:duration");
+  state = await productionTranscriptTurn(state, "તમે આ કેમ પૂછો છો?");
+  assert.deepEqual(state.symptoms, before);
+  assert.equal(state.result.questionKey, "symptom:fever:duration");
+});
+
+test("Phase 3A production entry clarifies a vague duration only once", async () => {
+  let state = phase3aState();
+  state = await productionTranscriptTurn(state, "મને તાવ છે");
+  assert.equal(state.result.questionKey, "symptom:fever:duration");
+
+  state = await productionTranscriptTurn(state, "થોડા સમયથી");
+  assert.equal(symptomById(state, "fever")?.duration, null);
+  assert.equal(state.result.questionKey, "symptom:fever:duration");
+  assert.match(state.result.assistantMessageEnglish, /^How long/);
+  assert.match(state.result.assistantMessage, /માફ કરશો/);
+
+  state = await productionTranscriptTurn(state, "ખબર નથી");
+  assert.equal(symptomById(state, "fever")?.duration, null);
+  assert.equal(state.result.questionKey, "symptom:fever:severity");
+  assert.doesNotMatch(state.result.assistantMessage, /માફ કરશો/);
+  assert.deepEqual(
+    state.result.completion.missingRequiredFields.map(({ questionKey }) => questionKey),
+    ["symptom:fever:duration", "symptom:fever:severity"],
+  );
+});
 
 test("exact Gujarati correction and echo transcript preserves controller state after every turn", async () => {
   let state = { patientTurns: 0, conversation: [], symptoms: [] };

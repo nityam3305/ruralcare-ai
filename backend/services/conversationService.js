@@ -10,6 +10,7 @@ import { runValidatedConversationInterpreter } from "./conversationalInterpreter
 import {
     analyzeQuestionEcho,
     getPreviousQuestionTarget,
+    shouldClarifyUnresolvedAnswer,
     validateFieldAnswer,
 } from "./answerValidator.js";
 import Groq from "groq-sdk";
@@ -1105,7 +1106,9 @@ export async function generateConversationTurn({
     existingSymptoms = [],
     patientMessage = "",
     language = "English",
-}) {
+}, {
+    providerGenerator = generateJsonWithProviders,
+} = {}) {
     const startedAt =
         Date.now();
     const safePatient =
@@ -1182,7 +1185,7 @@ export async function generateConversationTurn({
         "";
     try {
         const providerResult =
-            await generateJsonWithProviders({
+            await providerGenerator({
                 prompt,
                 maxTokens: 250,
                 ollamaTimeoutMs:
@@ -1397,8 +1400,12 @@ export async function generateConversationTurn({
     const shouldClarify = Boolean(
         nextQuestion &&
         answerApplication.target?.field &&
-        !answerApplication.answerAccepted &&
-        !answerApplication.targetDenied
+        !answerApplication.targetDenied &&
+        shouldClarifyUnresolvedAnswer({
+            questionKey: answerApplication.target.questionKey,
+            conversation: normalizedConversation,
+            answerAccepted: answerApplication.answerAccepted,
+        })
     );
     if (shouldClarify) {
         finalAssistantMessage = clarificationMessage(finalAssistantMessage, preferredLanguage);
@@ -1889,8 +1896,12 @@ export async function createConversationFallback({
         nextQuestion &&
         (echoAnalysis.echoOnly ||
           (answerApplication.target?.field &&
-           !answerApplication.answerAccepted &&
-           !answerApplication.targetDenied))
+           !answerApplication.targetDenied &&
+           shouldClarifyUnresolvedAnswer({
+             questionKey: answerApplication.target.questionKey,
+             conversation: normalizedConversation,
+             answerAccepted: answerApplication.answerAccepted,
+           })))
     );
     if (shouldClarify) {
         finalAssistantMessage = clarificationMessage(finalAssistantMessage, selectedLanguage);

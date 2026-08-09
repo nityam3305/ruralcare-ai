@@ -4,7 +4,7 @@ const GUJARATI_DIGITS = Object.freeze({
 });
 
 const GENERIC_PHRASES = [
-  ["severe", ["ગંભીર", "વધારે", "તીવ્ર", "गंभीर", "bahu vadhare"]],
+  ["severe", ["ગંભીર", "વધારે", "તીવ્ર", "સખત", "गंभीर", "bahu vadhare"]],
   ["moderate", ["મધ્યમ", "મધ્યમસર", "मध्यम", "madhyam"]],
   ["mild", ["હળવો", "હળવી", "થોડો", "થોડી", "हल्का", "halvo", "thodo"]],
   ["days", ["દિવસ", "દિવસથી", "દિવસો", "दिन", "दिनों", "divas", "divas thi"]],
@@ -18,6 +18,14 @@ const GENERIC_PHRASES = [
 ];
 
 const CLAUSE_CONNECTORS = /\b(?:but|and|however|pan|parantu|magar|lekin|aur)\b|(?:પણ|પરંતુ|મગર|અને|लेकिन|मगर|और)/giu;
+
+/* Matching-only Gujarati spacing variants reviewed for the symptom catalog. */
+const GUJARATI_SPACING_VARIANTS = [
+  [/પેટ\s+માં/gu, "પેટમાં"],
+  [/છાતી\s+માં/gu, "છાતીમાં"],
+  [/માથા\s+માં/gu, "માથામાં"],
+  [/ઉલ્ટી\s+માં/gu, "ઉલ્ટીમાં"],
+];
 
 function escapeRegExp(value) {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -46,6 +54,10 @@ export function normalizeClinicalText(value) {
     for (const variation of [...variations].sort((a, b) => b.length - a.length)) {
       text = replacePhrase(text, variation.normalize("NFKC").toLowerCase(), canonical);
     }
+  }
+
+  for (const [pattern, replacement] of GUJARATI_SPACING_VARIANTS) {
+    text = text.replace(pattern, replacement);
   }
 
   return text.replace(/\s*\|\s*/g, " | ").replace(/\s+/g, " ").trim();

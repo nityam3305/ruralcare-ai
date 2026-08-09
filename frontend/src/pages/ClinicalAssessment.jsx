@@ -276,7 +276,7 @@ export default function ClinicalAssessment() {
     const recognitionRef =
         useRef(null);
 
-    const bottomRef =
+    const messageListRef =
         useRef(null);
 
     const warnings = useMemo(
@@ -289,10 +289,18 @@ export default function ClinicalAssessment() {
     );
 
     useEffect(() => {
-        bottomRef.current?.scrollIntoView({
+        const messageList =
+            messageListRef.current;
+
+        if (!messageList) {
+            return;
+        }
+
+        messageList.scrollTo({
+            top: messageList.scrollHeight,
             behavior: "smooth",
         });
-    }, [conversation]);
+    }, [conversation, conversationLoading]);
 
     useEffect(() => {
         return () => {
@@ -948,8 +956,8 @@ export default function ClinicalAssessment() {
                 </section>
 
                 <div className="grid gap-6 xl:grid-cols-[1.15fr_0.85fr]">
-                    <section className="flex min-h-[680px] flex-col overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-sm">
-                        <div className="flex items-center justify-between border-b border-slate-100 p-5">
+                    <section className="flex h-[clamp(30rem,72dvh,48rem)] min-h-0 flex-col overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-sm">
+                        <div className="flex shrink-0 items-center justify-between border-b border-slate-100 p-5">
                             <div>
                                 <h2 className="flex items-center gap-2 text-lg font-bold text-slate-900">
                                     <Bot className="h-5 w-5 text-blue-600" />
@@ -975,7 +983,10 @@ export default function ClinicalAssessment() {
                             </button>
                         </div>
 
-                        <div className="flex-1 space-y-4 overflow-y-auto bg-slate-50/70 p-5">
+                        <div
+                            ref={messageListRef}
+                            className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain bg-slate-50/70 p-5"
+                        >
                             {conversation.map(
                                 (message) => (
                                     <article
@@ -1048,11 +1059,9 @@ export default function ClinicalAssessment() {
                                     </div>
                                 </div>
                             )}
-
-                            <div ref={bottomRef} />
                         </div>
 
-                        <div className="border-t border-slate-100 p-4">
+                        <div className="shrink-0 border-t border-slate-100 p-4">
                             {conversationError && (
                                 <div className="mb-3 flex gap-2 rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">
                                     <CircleAlert className="mt-0.5 h-4 w-4 shrink-0" />

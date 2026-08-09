@@ -387,14 +387,16 @@ test("prompt contains the complete schema and held-out compatible Gujarati examp
   assert.deepEqual(schema.properties.corrections.items.required,
     ["symptomId", "from", "to", "evidenceText"]);
   assert.deepEqual(schema.properties.reply.required, ["gujarati", "english"]);
-  assert.equal(getInterpreterExamples().length, 5);
-  assert.match(prompt, /ત્રણ દિવસથી ચક્કર આવે છે/);
-  assert.match(prompt, /માથાનો દુખાવો પાછો આવ્યો છે અને severe છે/);
-  assert.match(prompt, /ખાંસી હવે પાછી ઊપડી છે/);
-  assert.match(prompt, /પેટનો દુખાવો કેટલો તીવ્ર લાગે છે\?/);
-  assert.match(prompt, /મને ચક્કર આવે છે, પરંતુ ઉલટી થતી નથી/);
-  assert.match(prompt, /Refusal, confusion, question echo, patient question, and uncertainty without a usable value must use answersQuestion=false/);
-  assert.match(prompt, /FINAL PRIMARY-INTENT CHECK:[\s\S]*refusal > confusion > questionEcho > patientQuestion > correction > answer > denial > newInformation > unknown/);
+  assert.equal(getInterpreterExamples().length, 9);
+  assert.match(prompt, /You are a Gujarati clinical conversation interpreter/);
+  assert.match(prompt, /PRIORITIES[\s\S]*Interpret the latest message relative to the current unresolved question[\s\S]*Preserve all independently expressed symptoms, denials and corrections[\s\S]*Never invent information[\s\S]*Never repeat a question whose usable answer appears in the latest message[\s\S]*Return only one schema-valid JSON object/);
+  assert.match(prompt, /PROCEDURE[\s\S]*Split coordinated clauses/);
+  assert.match(prompt, /For a frequency question, 2, ૨, બે, બે વાર, and બે વખત mean numeric 2/);
+  assert.doesNotMatch(prompt, /COMPLETE OUTPUT SHAPE EXAMPLE/);
+  assert.match(prompt, /questionAnswer is required and object-or-null/);
+  assert.match(prompt, /Every evidenceText and unmapped originalText must be an exact non-empty substring/);
+  assert.match(prompt, /<<<BEGIN CURRENT TURN DATA>>>[\s\S]*LATEST_PATIENT_MESSAGE[\s\S]*RECENT_CONVERSATION[\s\S]*CURRENT_SYMPTOM_STATE[\s\S]*CURRENT_UNRESOLVED_QUESTION[\s\S]*ALLOWED_SYMPTOMS[\s\S]*<<<END CURRENT TURN DATA>>>/);
+  assert.match(prompt, /refusal > confusion > questionEcho > patientQuestion > correction > answer > denial > newInformation > unknown/);
 
   for (const example of getInterpreterExamples()) {
     const recentConversation = example.context.recentConversation ||
@@ -420,6 +422,65 @@ test("held-out correction example copies denied state and simultaneously answers
   assert.equal(example.output.symptomAssertions[0].severity, "severe");
   assert.equal(example.output.questionReference.answersQuestion, true);
   assert.ok(example.context.latestPatientMessage.includes(example.output.corrections[0].evidenceText));
+});
+
+test("prompt generation keeps static instructions before delimited dynamic data and does not mutate input", () => {
+  const input = createInterpreterInput({
+    conversation: [{ role: "assistant", content: "સમય જણાવશો?", questionKey: "symptom:fever:duration" }],
+    existingSymptoms: [{ id: "fever", present: true, duration: null, severity: null, attributes: {} }],
+    patientMessage: "ગઈ રાતથી",
+  });
+  const before = structuredClone(input);
+  const prompt = buildInterpreterPrompt(input);
+  assert.deepEqual(input, before);
+  assert.ok(prompt.indexOf("COMPLETE JSON SCHEMA") < prompt.indexOf("<<<BEGIN CURRENT TURN DATA>>>"));
+  assert.ok(prompt.indexOf("COMPLETE CONTEXTUAL EXAMPLES") < prompt.indexOf("<<<BEGIN CURRENT TURN DATA>>>"));
+  assert.match(prompt, /"ગઈ રાતથી"/);
+});
+
+test("pure contextual follow-up examples answer without manufacturing symptom assertions", () => {
+  for (const name of ["contextual frequency", "current answer", "boolean denial"]) {
+    const example = heldOutExample(name);
+    assert.ok(example?.output.questionAnswer, `${name} must retain questionAnswer`);
+    assert.equal(typeof example.output.questionAnswer.questionKey, "string");
+    assert.ok(example.output.questionAnswer.evidenceText);
+    assert.deepEqual(example.output.symptomAssertions, [], `${name} must not assert presence`);
+  }
+});
+
+test("prompt distinguishes an older assistant-question echo from a new patient question", () => {
+  const echo = heldOutExample("historical echo");
+  const processQuestion = heldOutExample("process question plus symptom");
+  assert.equal(echo.output.interactionType, "question_echo");
+  assert.equal(echo.output.interactionSignals.questionEcho, true);
+  assert.equal(echo.output.interactionSignals.patientQuestion, false);
+  assert.equal(echo.output.questionReference.questionKey, "symptom:cough:duration");
+  assert.equal(echo.output.questionReference.isEcho, true);
+  assert.equal(echo.output.questionReference.answersQuestion, false);
+  assert.equal(echo.output.questionAnswer, null);
+  assert.deepEqual(echo.output.symptomAssertions, []);
+  assert.deepEqual(echo.output.corrections, []);
+  assert.deepEqual(echo.output.unmappedFindings, []);
+  assert.equal(echo.output.needsClarification, true);
+  assert.notEqual(
+    echo.output.questionReference.questionKey,
+    echo.context.currentUnresolvedQuestion.questionKey,
+  );
+  assert.equal(processQuestion.output.interactionType, "patient_question");
+  assert.equal(processQuestion.output.interactionSignals.patientQuestion, true);
+  const prompt = buildInterpreterPrompt(createInterpreterInput({ patientMessage: "અલગ સંદેશ" }));
+  assert.match(prompt, /Compare the latest message with every recent assistant question, not only the current one/);
+  assert.match(prompt, /matching or paraphrased assistant question is question_echo; a genuinely new patient question is patient_question/);
+  assert.match(prompt, /older-question echo does not answer currentUnresolvedQuestion/);
+});
+
+test("interpreter prompt remains within the approved size ceiling", () => {
+  const input = createInterpreterInput({
+    conversation: [{ role: "assistant", content: "How long?", questionKey: "symptom:fever:duration" }],
+    existingSymptoms: [{ id: "fever", present: true, duration: null, severity: null, attributes: {} }],
+    patientMessage: "બે દિવસથી",
+  });
+  assert.ok(buildInterpreterPrompt(input).length <= 19056);
 });
 
 test("presence correction alone does not answer a requested duration", () => {

@@ -122,7 +122,8 @@ function validateBoolean(value) {
 
 function validateFrequency(value) {
   const normalized = normalizedNumberText(value);
-  const match = normalized.match(/(?:^|\s)(\d+)\s*(?:વાર|times?|episodes?)(?:\s|$)/i);
+  if (/^\d+$/.test(normalized)) return Number(normalized);
+  const match = normalized.match(/(?:^|\s)(\d+)\s*(?:વાર|વખત|times?|episodes?)(?:\s|$)/i);
   if (match) return Number(match[1]);
   const supported = new Map([["once", 1], ["twice", 2], ["એકવાર", 1], ["બે વાર", 2]]);
   for (const [phrase, count] of supported) {
@@ -151,6 +152,18 @@ export function validateFieldAnswer({ field, patientText, modelValue = null }) {
     if (value !== null) return { valid: true, value };
   }
   return { valid: false, value: null };
+}
+
+export function shouldClarifyUnresolvedAnswer({
+  questionKey,
+  conversation = [],
+  answerAccepted = false,
+}) {
+  if (!questionKey || answerAccepted) return false;
+  const priorAskCount = conversation.filter(
+    (message) => message?.role === "assistant" && message?.questionKey === questionKey
+  ).length;
+  return priorAskCount === 1;
 }
 
 export function getPreviousQuestionTarget(conversation = []) {

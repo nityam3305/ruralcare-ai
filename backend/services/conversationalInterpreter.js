@@ -553,110 +553,157 @@ export function buildInterpreterJsonSchema(allowedSymptoms = []) {
 }
 
 export function getInterpreterExamples() {
-  const base = {
+  const emptySignals = {
+    answer: false, newInformation: false, correction: false, denial: false,
+    patientQuestion: false, confusion: false, questionEcho: false,
+    refusal: false, unknown: false,
+  };
+  const complete = (overrides) => ({
     schemaVersion: 2,
     detectedLanguage: "Gujarati",
-    corrections: [],
+    englishMeaning: "Statement.",
+    interactionType: "new_information",
+    interactionSignals: { ...emptySignals, newInformation: true },
+    questionReference: { questionKey: null, isEcho: false, answersQuestion: false },
     questionAnswer: null,
+    symptomAssertions: [],
+    corrections: [],
     unmappedFindings: [],
+    reply: { gujarati: "ઠીક.", english: "OK." },
     needsClarification: false,
-    confidence: 0.95,
-  };
+    confidence: 0.9,
+    ...overrides,
+  });
   return [
+    {
+      name: "contextual frequency",
+      context: {
+        currentUnresolvedQuestion: { questionKey: "symptom:diarrhea:frequency", content: "આજે પાતળા ઝાડા કેટલી વાર થયા?" },
+        currentSymptoms: [{ id: "diarrhea", present: true, attributes: {} }],
+        latestPatientMessage: "આજે ત્રણ વાર થયા",
+      },
+      output: complete({
+        englishMeaning: "It happened three times today.",
+        interactionType: "answer",
+        interactionSignals: { ...emptySignals, answer: true },
+        questionReference: { questionKey: "symptom:diarrhea:frequency", isEcho: false, answersQuestion: true },
+        questionAnswer: { questionKey: "symptom:diarrhea:frequency", answerType: "frequency", value: 3, evidenceText: "ત્રણ વાર" },
+        symptomAssertions: [],
+      }),
+    },
     {
       name: "current answer",
       context: {
-        recentConversation: [{ role: "assistant", content: "ચક્કર આવવાની તકલીફ ક્યારથી શરૂ થઈ?", questionKey: "symptom:dizziness:duration" }],
-        currentSymptoms: [{ id: "dizziness", present: true, duration: null, severity: null }],
-        currentUnresolvedQuestion: { questionKey: "symptom:dizziness:duration", content: "ચક્કર આવવાની તકલીફ ક્યારથી શરૂ થઈ?" },
-        latestPatientMessage: "ત્રણ દિવસથી ચક્કર આવે છે",
+        recentConversation: [{ role: "assistant", content: "ચક્કર ક્યારથી આવે છે?", questionKey: "symptom:dizziness:duration" }],
+        currentUnresolvedQuestion: { questionKey: "symptom:dizziness:duration", content: "ચક્કર ક્યારથી આવે છે?" },
+        currentSymptoms: [{ id: "dizziness", present: true, duration: null }],
+        latestPatientMessage: "ગઈ રાતથી",
       },
-      output: {
-        ...base,
-        englishMeaning: "I have felt dizzy for three days.",
-        interactionType: "answer",
-        interactionSignals: { answer: true, newInformation: false, correction: false, denial: false, patientQuestion: false, confusion: false, questionEcho: false, refusal: false, unknown: false },
+      output: complete({
+        englishMeaning: "Since last night.", interactionType: "answer",
+        interactionSignals: { ...emptySignals, answer: true },
         questionReference: { questionKey: "symptom:dizziness:duration", isEcho: false, answersQuestion: true },
-        questionAnswer: { questionKey: "symptom:dizziness:duration", answerType: "duration", value: "3 days", evidenceText: "ત્રણ દિવસથી" },
-        symptomAssertions: [{ symptomId: "dizziness", status: "present", duration: "3 days", severity: null, attributes: { chills: null }, evidenceText: "ત્રણ દિવસથી ચક્કર આવે છે" }],
-        reply: { gujarati: "સમજાયું, તમને ત્રણ દિવસથી ચક્કર આવે છે.", english: "Understood, you have felt dizzy for three days." },
-      },
+        questionAnswer: { questionKey: "symptom:dizziness:duration", answerType: "duration", value: "since last night", evidenceText: "ગઈ રાતથી" },
+        symptomAssertions: [],
+      }),
     },
     {
       name: "correction plus answer",
       context: {
-        recentConversation: [{ role: "assistant", content: "માથાનો દુખાવો અત્યારે કેટલો તીવ્ર છે?", questionKey: "symptom:headache:severity" }],
-        currentSymptoms: [{ id: "headache", present: false, duration: null, severity: null }],
-        currentUnresolvedQuestion: { questionKey: "symptom:headache:severity", content: "માથાનો દુખાવો અત્યારે કેટલો તીવ્ર છે?" },
-        latestPatientMessage: "માથાનો દુખાવો પાછો આવ્યો છે અને severe છે",
+        recentConversation: [{ role: "assistant", content: "નબળાઈ કેટલી છે?", questionKey: "symptom:weakness:severity" }],
+        currentUnresolvedQuestion: { questionKey: "symptom:weakness:severity", content: "નબળાઈ કેટલી છે?" },
+        currentSymptoms: [{ id: "weakness", present: false, severity: null }],
+        latestPatientMessage: "નબળાઈ પાછી આવી છે અને ગંભીર છે",
       },
-      output: {
-        ...base,
-        englishMeaning: "The headache has returned and is very severe.",
-        interactionType: "correction",
-        interactionSignals: { answer: true, newInformation: false, correction: true, denial: false, patientQuestion: false, confusion: false, questionEcho: false, refusal: false, unknown: false },
-        questionReference: { questionKey: "symptom:headache:severity", isEcho: false, answersQuestion: true },
-        questionAnswer: { questionKey: "symptom:headache:severity", answerType: "severity", value: "severe", evidenceText: "severe" },
-        symptomAssertions: [{ symptomId: "headache", status: "present", duration: null, severity: "severe", attributes: { chills: null }, evidenceText: "માથાનો દુખાવો પાછો આવ્યો છે" }],
-        corrections: [{ symptomId: "headache", from: "denied", to: "present", evidenceText: "માથાનો દુખાવો પાછો આવ્યો છે" }],
-        reply: { gujarati: "સમજાયું, માથાનો દુખાવો પાછો આવ્યો છે અને વધારે છે.", english: "Understood, the headache has returned and is severe." },
+      output: complete({
+        englishMeaning: "The weakness has returned and is severe.", interactionType: "correction",
+        interactionSignals: { ...emptySignals, answer: true, correction: true },
+        questionReference: { questionKey: "symptom:weakness:severity", isEcho: false, answersQuestion: true },
+        questionAnswer: { questionKey: "symptom:weakness:severity", answerType: "severity", value: "severe", evidenceText: "ગંભીર" },
+        symptomAssertions: [{ symptomId: "weakness", status: "present", duration: null, severity: "severe", attributes: { chills: null }, evidenceText: "નબળાઈ પાછી આવી છે અને ગંભીર છે" }],
+        corrections: [{ symptomId: "weakness", from: "denied", to: "present", evidenceText: "નબળાઈ પાછી આવી છે" }],
+      }),
+    },
+    {
+      name: "boolean denial",
+      context: {
+        currentUnresolvedQuestion: { questionKey: "symptom:cough:blood", content: "ઉધરસ સાથે લોહી આવ્યું?" },
+        currentSymptoms: [{ id: "cough", present: true, attributes: {} }],
+        latestPatientMessage: "ના, લોહી જોયું નથી",
       },
+      output: complete({
+        englishMeaning: "No, I did not see blood.", interactionType: "answer",
+        interactionSignals: { ...emptySignals, answer: true, denial: true },
+        questionReference: { questionKey: "symptom:cough:blood", isEcho: false, answersQuestion: true },
+        questionAnswer: { questionKey: "symptom:cough:blood", answerType: "boolean", value: false, evidenceText: "ના" },
+        symptomAssertions: [],
+      }),
     },
     {
       name: "presence correction without requested duration",
-      context: {
-        recentConversation: [{ role: "assistant", content: "ઉધરસ ફરી શરૂ થયા પછી કેટલો સમય થયો?", questionKey: "symptom:cough:duration" }],
-        currentSymptoms: [{ id: "cough", present: false, duration: null, severity: null }],
-        currentUnresolvedQuestion: { questionKey: "symptom:cough:duration", content: "ઉધરસ ફરી શરૂ થયા પછી કેટલો સમય થયો?" },
-        latestPatientMessage: "ખાંસી હવે પાછી ઊપડી છે",
-      },
-      output: {
-        ...base,
-        englishMeaning: "The cough has returned.",
-        interactionType: "correction",
-        interactionSignals: { answer: false, newInformation: false, correction: true, denial: false, patientQuestion: false, confusion: false, questionEcho: false, refusal: false, unknown: false },
+      context: { recentConversation: [{ role: "assistant", content: "ઉધરસ કેટલા સમયથી છે?", questionKey: "symptom:cough:duration" }], currentUnresolvedQuestion: { questionKey: "symptom:cough:duration", content: "ઉધરસ કેટલા સમયથી છે?" }, currentSymptoms: [{ id: "cough", present: false }], latestPatientMessage: "હવે ઉધરસ ફરી ચાલુ થઈ છે" },
+      output: complete({
+        englishMeaning: "The cough has started again.", interactionType: "correction",
+        interactionSignals: { ...emptySignals, correction: true },
         questionReference: { questionKey: "symptom:cough:duration", isEcho: false, answersQuestion: false },
-        symptomAssertions: [{ symptomId: "cough", status: "present", duration: null, severity: null, attributes: { chills: null }, evidenceText: "ખાંસી હવે પાછી ઊપડી છે" }],
-        corrections: [{ symptomId: "cough", from: "denied", to: "present", evidenceText: "ખાંસી હવે પાછી ઊપડી છે" }],
-        reply: { gujarati: "સમજાયું, ખાંસી ફરી શરૂ થઈ છે; કેટલો સમય થયો તે જણાવશો?", english: "Understood, the cough has returned; please say how long ago it restarted." },
-      },
-    },
-    {
-      name: "old question echo",
-      context: {
-        recentConversation: [
-          { role: "assistant", content: "પેટનો દુખાવો કેટલો તીવ્ર લાગે છે?", questionKey: "symptom:abdominalPain:severity" },
-          { role: "assistant", content: "ઉધરસની શરૂઆત ક્યારે થઈ?", questionKey: "symptom:cough:duration" },
-        ],
-        currentUnresolvedQuestion: { questionKey: "symptom:cough:duration", content: "ઉધરસની શરૂઆત ક્યારે થઈ?" },
-        latestPatientMessage: "પેટનો દુખાવો કેટલો તીવ્ર લાગે છે?",
-      },
-      output: {
-        ...base,
-        englishMeaning: "How severe does the abdominal pain feel?",
-        interactionType: "question_echo",
-        interactionSignals: { answer: false, newInformation: false, correction: false, denial: false, patientQuestion: false, confusion: false, questionEcho: true, refusal: false, unknown: false },
-        questionReference: { questionKey: "symptom:abdominalPain:severity", isEcho: true, answersQuestion: false },
-        symptomAssertions: [],
-        reply: { gujarati: "કૃપા કરીને જણાવો કે ઉધરસ ક્યારથી શરૂ થઈ.", english: "Please say when the cough began." },
+        symptomAssertions: [{ symptomId: "cough", status: "present", duration: null, severity: null, attributes: { chills: null }, evidenceText: "ઉધરસ ફરી ચાલુ થઈ છે" }],
+        corrections: [{ symptomId: "cough", from: "denied", to: "present", evidenceText: "ઉધરસ ફરી ચાલુ થઈ છે" }],
         needsClarification: true,
-      },
+      }),
     },
     {
       name: "multi-symptom clause negation",
-      context: { recentConversation: [], currentSymptoms: [], currentUnresolvedQuestion: null, latestPatientMessage: "મને ચક્કર આવે છે, પરંતુ ઉલટી થતી નથી" },
-      output: {
-        ...base,
-        englishMeaning: "I feel dizzy, but I am not vomiting.",
-        interactionType: "new_information",
-        interactionSignals: { answer: false, newInformation: true, correction: false, denial: false, patientQuestion: false, confusion: false, questionEcho: false, refusal: false, unknown: false },
+      context: { latestPatientMessage: "માથું દુખે છે પણ ચક્કર નથી આવતા" },
+      output: complete({
+        englishMeaning: "My head hurts but I am not dizzy.",
         questionReference: { questionKey: null, isEcho: false, answersQuestion: false },
         symptomAssertions: [
-          { symptomId: "dizziness", status: "present", duration: null, severity: null, attributes: { chills: null }, evidenceText: "ચક્કર આવે છે" },
-          { symptomId: "vomiting", status: "denied", duration: null, severity: null, attributes: { chills: null }, evidenceText: "ઉલટી થતી નથી" },
+          { symptomId: "headache", status: "present", duration: null, severity: null, attributes: { chills: null }, evidenceText: "માથું દુખે છે" },
+          { symptomId: "dizziness", status: "denied", duration: null, severity: null, attributes: { chills: null }, evidenceText: "ચક્કર નથી આવતા" },
         ],
-        reply: { gujarati: "સમજાયું, તમને ચક્કર આવે છે પરંતુ ઉલટી થતી નથી.", english: "Understood, you feel dizzy but are not vomiting." },
+      }),
+    },
+    {
+      name: "answer plus additional symptom",
+      context: { currentUnresolvedQuestion: { questionKey: "symptom:fever:severity", content: "તાવ કેટલો છે?" }, currentSymptoms: [{ id: "fever", present: true }], latestPatientMessage: "તાવ હળવો છે અને માથું પણ દુખે છે" },
+      output: complete({
+        englishMeaning: "The fever is mild and my head also hurts.", interactionType: "answer",
+        interactionSignals: { ...emptySignals, answer: true, newInformation: true },
+        questionReference: { questionKey: "symptom:fever:severity", isEcho: false, answersQuestion: true },
+        questionAnswer: { questionKey: "symptom:fever:severity", answerType: "severity", value: "mild", evidenceText: "હળવો" },
+        symptomAssertions: [
+          { symptomId: "fever", status: "present", duration: null, severity: "mild", attributes: { chills: null }, evidenceText: "તાવ હળવો છે" },
+          { symptomId: "headache", status: "present", duration: null, severity: null, attributes: { chills: null }, evidenceText: "માથું પણ દુખે છે" },
+        ],
+      }),
+    },
+    {
+      name: "process question plus symptom",
+      context: { currentUnresolvedQuestion: { questionKey: "symptom:weakness:duration", content: "નબળાઈ ક્યારથી છે?" }, currentSymptoms: [{ id: "weakness", present: true }], latestPatientMessage: "આ જાણવું શા માટે જરૂરી છે? સાથે ચક્કર પણ આવે છે" },
+      output: complete({
+        englishMeaning: "Why is that necessary to know? I also feel dizzy.", interactionType: "patient_question",
+        interactionSignals: { ...emptySignals, patientQuestion: true, newInformation: true },
+        questionReference: { questionKey: "symptom:weakness:duration", isEcho: false, answersQuestion: false },
+        symptomAssertions: [{ symptomId: "dizziness", status: "present", duration: null, severity: null, attributes: { chills: null }, evidenceText: "ચક્કર પણ આવે છે" }],
+        needsClarification: true,
+      }),
+    },
+    {
+      name: "historical echo",
+      context: {
+        recentConversation: [
+          { role: "assistant", content: "ઉધરસ ક્યારથી છે?", questionKey: "symptom:cough:duration" },
+          { role: "assistant", content: "તાવ કેટલો છે?", questionKey: "symptom:fever:severity" },
+        ],
+        currentUnresolvedQuestion: { questionKey: "symptom:fever:severity", content: "તાવ કેટલો છે?" },
+        latestPatientMessage: "ઉધરસ ક્યારથી છે?",
       },
+      output: complete({
+        interactionType: "question_echo",
+        interactionSignals: { ...emptySignals, questionEcho: true },
+        questionReference: { questionKey: "symptom:cough:duration", isEcho: true, answersQuestion: false },
+        needsClarification: true,
+      }),
     },
   ];
 }
@@ -664,20 +711,16 @@ export function getInterpreterExamples() {
 export function buildInterpreterPrompt(input) {
   const schema = buildInterpreterJsonSchema(input.allowedSymptoms);
   return [
-    "You are a conversational interpreter for Gujarati rural-health conversations.",
-    "Interpret only the latest patient turn. Never diagnose, triage, recommend treatment, or change clinical state.",
-    "Use only symptom IDs in allowedSymptoms. For unsupported complaints return no catalog assertion; never invent an ID.",
-    "Return exactly one JSON object matching the complete schema. Every listed field is required. Use null for unknown nullable values, [] for no assertions or corrections, and {} only where the schema permits it. Never add fields.",
-    "questionReference.questionKey must be null or copied exactly from an assistant question in context. answersQuestion=true must refer to currentUnresolvedQuestion.",
-    "Set answersQuestion=true only when the latest patient message supplies a usable clinical value for the current unresolved question. Refusal, confusion, question echo, patient question, and uncertainty without a usable value must use answersQuestion=false.",
-    "A symptom-presence correction is not an answer to a duration, severity, frequency, or attribute question unless the same latest message separately supplies that requested usable value.",
-    "questionAnswer is required and nullable. A non-null questionAnswer requires answersQuestion=true and interactionSignals.answer=true; either true flag requires a non-null questionAnswer. Copy the exact current questionKey and exact latest-message evidence. Frequency values must be numeric while evidence preserves the patient's phrasing.",
-    "Question targets must use actual allowed catalog follow-up fields. Preserve only unsupported clinical complaints or findings in unmappedFindings instead of forcing them to a nearby symptom ID. Never put a patient question, refusal, confusion, echo, or other conversational text in unmappedFindings. Every symptom assertion requires its own exact latest-message evidenceText.",
-    "For corrections, copy the prior state exactly from currentSymptoms: present=true means present, present=false means denied, and missing or unclear means unknown or uncertain. Put the new state in corrections.to. A correction may simultaneously answer the current question when it supplies a usable duration, severity, or requested attribute.",
-    `COMPLETE JSON SCHEMA\n${JSON.stringify(schema)}`,
-    `CONTEXTUAL EXAMPLES\n${JSON.stringify(getInterpreterExamples())}`,
-    `INPUT\n${JSON.stringify(input)}`,
-    "FINAL PRIMARY-INTENT CHECK: interactionType must equal the highest-precedence true interactionSignals field in this exact order: refusal > confusion > questionEcho > patientQuestion > correction > answer > denial > newInformation > unknown. A correction plus an answer remains correction. A patient question plus new symptom information remains patient_question.",
+    "You are a Gujarati clinical conversation interpreter. You convert the patient’s latest statement into structured evidence for professional review. You do not diagnose, recommend treatment or determine triage.",
+    "PRIORITIES\n1. Interpret the latest message relative to the current unresolved question.\n2. Preserve all independently expressed symptoms, denials and corrections.\n3. Never invent information.\n4. Never repeat a question whose usable answer appears in the latest message.\n5. Return only one schema-valid JSON object.",
+    "PROCEDURE\n1. Identify answer, new information, correction, denial, patient question, echo, confusion, refusal, or a combination.\n2. Resolve short answers only against currentUnresolvedQuestion.\n3. Split coordinated clauses; apply Gujarati negation only to its grammatical clause.\n4. Compare explicit symptom changes with currentSymptoms.\n5. Extract values only from exact latest-message evidence.\n6. Put real unsupported complaints in unmappedFindings.\n7. Decide whether the unresolved question received a usable answer.\n8. Produce the required JSON with no prose.",
+    "CONTEXT RULES\n1. Bare numbers answer numeric questions only. For a frequency question, 2, ૨, બે, બે વાર, and બે વખત mean numeric 2.\n2. A number is not a duration without a supported duration unit or expression. કાલથી, બે દિવસથી, and equivalent expressions may answer duration.\n3. ના and નથી depend on the exact question and clause.\n4. હળવો, મધ્યમ, વધારે, and ગંભીર map only to severity when answering severity or directly describing a symptom.\n5. પેટ માં and પેટમાં may express the same symptom; preserve the original evidence spelling.\n6. હવે તાવ નથી changes fever to denied; it does not answer fever duration.\n7. A message may answer the question and add another symptom. A patient question may coexist with clinical information.\n8. Compare the latest message with every recent assistant question, not only the current one. A matching or paraphrased assistant question is question_echo; a genuinely new patient question is patient_question. An older-question echo does not answer currentUnresolvedQuestion.\n9. Vague wording is uncertain and needs clarification; never fabricate a value.",
+    "GROUNDING AND PRECEDENCE\n1. Every evidenceText and unmapped originalText must be an exact non-empty substring of latestPatientMessage. Never use assistant text as patient evidence.\n2. Never infer duration, severity, frequency, or attributes from an assistant question. Never create an allowed symptom merely because it appears in the catalog or question.\n3. Patient question or echo does not erase valid symptom information. Correction does not erase an independent answer. Denial is clause-local. New information survives when the unresolved question remains unanswered.\n4. questionReference describes relationship to the unresolved question. questionAnswer contains only its usable answer. symptomAssertions contains every supported symptom state. corrections contains explicit state changes. unmappedFindings contains real complaints without a supported catalog ID.\n5. Information origin is the patient only when grounded in latestPatientMessage. extractionMethod is how the interpreter derived it; neither concept authorizes invented JSON fields.",
+    "OUTPUT RULES\n1. Use only IDs listed in allowedSymptoms. Unsupported complaints receive no forced catalog assertion.\n2. questionReference.questionKey is null or an exact assistant key from context. answersQuestion=true refers only to currentUnresolvedQuestion and requires a usable questionAnswer.\n3. questionAnswer is required and object-or-null. Frequency value is numeric. A presence correction alone cannot answer duration, severity, frequency, or an attribute.\n4. Copy correction.from exactly from currentSymptoms: present=true is present; present=false is denied; unclear is unknown or uncertain.\n5. All schema fields are required. Use explicit nulls and empty arrays. Never add fields.\n6. Primary interactionType precedence is refusal > confusion > questionEcho > patientQuestion > correction > answer > denial > newInformation > unknown.\n7. Prohibited: diagnosis, differential diagnosis, medication or treatment advice, triage priority or urgency, fabricated symptoms, fabricated question keys, copied example content, or explanations outside JSON.",
+    `COMPLETE JSON SCHEMA — EVERY NESTED REQUIRED FIELD AND NULL RULE\n${JSON.stringify(schema)}`,
+    `COMPLETE CONTEXTUAL EXAMPLES\n${JSON.stringify(getInterpreterExamples())}`,
+    `<<<BEGIN CURRENT TURN DATA>>>\nLATEST_PATIENT_MESSAGE\n${JSON.stringify(input.latestPatientMessage)}\nRECENT_CONVERSATION\n${JSON.stringify(input.recentConversation)}\nCURRENT_SYMPTOM_STATE\n${JSON.stringify(input.currentSymptoms)}\nCURRENT_UNRESOLVED_QUESTION\n${JSON.stringify(input.currentUnresolvedQuestion)}\nALLOWED_SYMPTOMS\n${JSON.stringify(input.allowedSymptoms)}\n<<<END CURRENT TURN DATA>>>`,
+    "Return one schema-valid JSON object now. Do not output prose.",
   ].join("\n\n");
 }
 

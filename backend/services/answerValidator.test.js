@@ -43,3 +43,10 @@ test("irrelevant Gujarati question is not accepted as duration", () => {
     { valid: false, value: null },
   );
 });
+
+test("reviewed Gujarati severity સખત canonicalizes to severe", () => {
+  assert.deepEqual(
+    validateFieldAnswer({ field: "severity", patientText: "સખત" }),
+    { valid: true, value: "severe" },
+  );
+});

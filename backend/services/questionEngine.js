@@ -161,6 +161,18 @@ function getUnansweredFollowUps(
     );
 }
 
+const MAX_QUESTION_ATTEMPTS = 2;
+
+function getEligibleUnansweredFollowUps(assessment, symptom) {
+  return getUnansweredFollowUps(symptom).filter((followUp) => {
+    const questionKey = buildSymptomQuestionKey(symptom.id, followUp.field);
+    const askCount = assessment.conversation.filter(
+      (message) => message.role === "assistant" && message.questionKey === questionKey
+    ).length;
+    return askCount < MAX_QUESTION_ATTEMPTS;
+  });
+}
+
 /*
  * Repeat a required question only when:
  * 1. it has already been asked, and
@@ -376,7 +388,7 @@ export function getNextQuestion(
     presentSymptoms
   ) {
     const unansweredFollowUps =
-      getUnansweredFollowUps(symptom);
+      getEligibleUnansweredFollowUps(state, symptom);
 
     if (
       unansweredFollowUps.length >
@@ -578,4 +590,19 @@ export function getMissingInformation(
   return getMissingRequiredFields(
     input
   );
+}
+
+export function getCandidateQuestions(assessment, { limit = 4 } = {}) {
+  const boundedLimit = Number.isInteger(limit) && limit > 0 ? limit : 4;
+  const state = normalizeAssessment(assessment);
+  const pending = sortSymptomsByPriority(getPresentSymptoms(state)).flatMap((symptom) => {
+    const firstEligible = getEligibleUnansweredFollowUps(state, symptom)[0];
+    return firstEligible ? [buildSymptomQuestion({ symptom, followUp: firstEligible })] : [];
+  });
+  if (pending.length > 0) {
+    return pending.slice(0, boundedLimit);
+  }
+
+  const general = getGeneralQuestion(state);
+  return general ? [general] : [];
 }
