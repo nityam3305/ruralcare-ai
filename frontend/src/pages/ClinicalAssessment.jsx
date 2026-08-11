@@ -1,7 +1,14 @@
 import { sendConversationTurn } from "../services/conversationApi";
 import { calculateCriticalWarnings, calculateWarnings } from "../services/assessmentWarnings";
 import { canApplyConversationResponse, canResumeRoutineQuestions } from "../services/clinicalInterruptionState";
-import { createEmergencyHandoffPayload } from "../services/emergencyHandoff";
+import { createEmergencyHandoffPayload, createRequiredHandoff, initiateEmergencyHandoff } from "../services/emergencyHandoff";
+import { createDraftId, saveAssessmentDraft } from "../services/assessmentDraft.js";
+import ConnectivityIndicator from "../components/ConnectivityIndicator.jsx";
+import { appendTranscript, createAudioRecorder, transcribeRecording } from "../services/transcriptionApi.js";
+import { createSpeechPlayback, isPatientFacingSpeechMessage } from "../services/speechPlayback.js";
+import { confirmComplaintFinding, extractInitialComplaint, pendingComplaintFindings, rejectComplaintFinding } from "../services/initialComplaint.js";
+import { commitAllVitals, commitVital, editVital, initializeVitalEntry } from "../services/vitalEntryState.js";
+import { useAuth } from "../context/AuthContext.jsx";
 import {
     createNurseSymptom,
     formatSymptomsForAssessment,
@@ -34,29 +41,20 @@ import {
     LoaderCircle,
     Mic,
     MicOff,
+    Pause,
     Plus,
     RotateCcw,
     Send,
     ShieldAlert,
     Sparkles,
     Stethoscope,
+    Square,
     Trash2,
     UserRound,
     Volume2,
     X,
 }
 from "lucide-react";
-
-const SPEECH_LANGUAGE_CODES = {
-    Gujarati: "gu-IN",
-    Hindi: "hi-IN",
-    English: "en-IN",
-    Marathi: "mr-IN",
-    Bengali: "bn-IN",
-    Tamil: "ta-IN",
-    Telugu: "te-IN",
-    Kannada: "kn-IN",
-};
 
 const STARTING_MESSAGES = {
     Gujarati: {
@@ -160,6 +158,7 @@ function mergeNurseReviewFindings(previous = [], incoming = []) {
 export default function ClinicalAssessment() {
     const navigate = useNavigate();
     const location = useLocation();
+    const { user } = useAuth();
 
     const patient = useMemo(
         () =>
@@ -173,11 +172,10 @@ export default function ClinicalAssessment() {
     const previousDraft =
         useMemo(
             () =>
-                readSessionJson(
-                    "currentAssessmentDraft"
-                ),
-            []
+                location.state?.draftId ? location.state : readSessionJson("currentAssessmentDraft"),
+            [location.state]
         );
+    const draftId = useMemo(() => previousDraft?.draftId || createDraftId(), [previousDraft?.draftId]);
 
     const initialMessage =
         useMemo(
@@ -189,17 +187,12 @@ export default function ClinicalAssessment() {
             [patient?.language]
         );
 
-    const [vitals, setVitals] =
-        useState(
-            previousDraft?.vitals || {
-                temperature: "",
-                heartRate: "",
-                systolic: "",
-                diastolic: "",
-                oxygen: "",
-                respiratoryRate: "",
-            }
-        );
+    const initialVitalEntry = useMemo(() => initializeVitalEntry({
+        raw: previousDraft?.vitals,
+        committed: previousDraft?.committedVitals,
+    }), [previousDraft]);
+    const [vitals, setVitals] = useState(initialVitalEntry.raw);
+    const [committedVitals, setCommittedVitals] = useState(initialVitalEntry.committed);
 
     const [
         conversation,
@@ -257,6 +250,15 @@ export default function ClinicalAssessment() {
         isListening,
         setIsListening,
     ] = useState(false);
+    const [recordingSeconds, setRecordingSeconds] = useState(0);
+    const [voiceUploading, setVoiceUploading] = useState(false);
+    const [voiceMetadata, setVoiceMetadata] = useState(null);
+    const [speechState, setSpeechState] = useState({ status: "idle", messageId: null });
+    const [emergencyHandoff, setEmergencyHandoff] = useState(previousDraft?.emergencyHandoff || null);
+    const [handoffDestination, setHandoffDestination] = useState(previousDraft?.emergencyHandoff?.destinationType || "doctor");
+    const [handoffNotes, setHandoffNotes] = useState(previousDraft?.emergencyHandoff?.notes || "");
+    const [initialComplaintContext, setInitialComplaintContext] = useState(previousDraft?.initialComplaintContext || null);
+    const [initialComplaintError, setInitialComplaintError] = useState("");
 
     const [
         voiceError,
@@ -280,6 +282,8 @@ export default function ClinicalAssessment() {
 
     const recognitionRef =
         useRef(null);
+    const transcriptionAbortRef = useRef(null);
+    const speechPlaybackRef = useRef(null);
     const conversationAbortRef = useRef(null);
     const requestGenerationRef = useRef(0);
 
@@ -289,22 +293,41 @@ export default function ClinicalAssessment() {
     const warnings = useMemo(
         () =>
             calculateWarnings(
-                vitals,
+                committedVitals,
                 symptoms
             ),
-        [vitals, symptoms]
+        [committedVitals, symptoms]
     );
     const criticalWarnings = useMemo(
-        () => calculateCriticalWarnings(vitals, symptoms),
-        [vitals, symptoms]
+        () => calculateCriticalWarnings(committedVitals, symptoms),
+        [committedVitals, symptoms]
     );
+
+    useEffect(() => {
+        speechPlaybackRef.current = createSpeechPlayback({ onState: setSpeechState });
+        return () => {
+            speechPlaybackRef.current?.dispose();
+            speechPlaybackRef.current = null;
+        };
+    }, []);
+
+    useEffect(() => {
+        if (!initialComplaintContext?.originalText?.trim() || initialComplaintContext.extractionStatus !== "pending") return;
+        const controller = new AbortController();
+        extractInitialComplaint(initialComplaintContext, { signal: controller.signal })
+            .then(setInitialComplaintContext)
+            .catch((error) => { if (error.name !== "AbortError") { setInitialComplaintError(error.message); setInitialComplaintContext((current) => ({ ...current, extractionStatus: "failed" })); } });
+        return () => controller.abort();
+    }, [initialComplaintContext]);
 
     useEffect(() => {
         if (criticalWarnings.length === 0) return;
         requestGenerationRef.current += 1;
         conversationAbortRef.current?.abort();
         conversationAbortRef.current = null;
-        recognitionRef.current?.stop?.();
+        recognitionRef.current?.cancel?.();
+        transcriptionAbortRef.current?.abort();
+        speechPlaybackRef.current?.stop();
         window.speechSynthesis?.cancel?.();
         // This effect atomically transitions the UI after a deterministic safety input change.
         // eslint-disable-next-line react-hooks/set-state-in-effect
@@ -312,6 +335,7 @@ export default function ClinicalAssessment() {
         setConversationLoading(false);
         setSafetyPaused(true);
         setInterruptionRules(criticalWarnings);
+        setEmergencyHandoff((current) => current || createRequiredHandoff({ criticalRules: criticalWarnings }));
     }, [criticalWarnings]);
 
     useEffect(() => {
@@ -331,7 +355,9 @@ export default function ClinicalAssessment() {
     useEffect(() => {
         return () => {
             conversationAbortRef.current?.abort();
-            recognitionRef.current?.stop?.();
+            recognitionRef.current?.dispose?.();
+            transcriptionAbortRef.current?.abort();
+            speechPlaybackRef.current?.dispose();
             window.speechSynthesis?.cancel?.();
         };
     }, []);
@@ -346,17 +372,35 @@ export default function ClinicalAssessment() {
             JSON.stringify({
                 patient,
                 vitals,
+                committedVitals,
                 symptoms,
                 conversation,
                 unmappedFindings,
+                emergencyHandoff,
+                initialComplaintContext,
+                draftId,
+                idempotencyKey: draftId,
             })
         );
+        const timer = window.setTimeout(() => {
+            saveAssessmentDraft(user, {
+                draftId,
+                step: "clinical-assessment",
+                assessment: { patient, vitals, committedVitals, symptoms, conversation, unmappedFindings, emergencyHandoff, initialComplaintContext, draftId, idempotencyKey: draftId },
+            });
+        }, 500);
+        return () => window.clearTimeout(timer);
     }, [
         conversation,
+        committedVitals,
+        draftId,
+        emergencyHandoff,
+        initialComplaintContext,
         patient,
         symptoms,
         unmappedFindings,
         vitals,
+        user,
     ]);
 
     if (!patient) {
@@ -391,10 +435,7 @@ export default function ClinicalAssessment() {
         field,
         value
     ) {
-        setVitals((previous) => ({
-            ...previous,
-            [field]: value,
-        }));
+        setVitals((previous) => editVital(previous, field, value));
 
         setValidationError("");
     }
@@ -426,6 +467,12 @@ export default function ClinicalAssessment() {
 
             translatedText: "",
 
+            source: voiceMetadata ? "voice" : "typed",
+
+            language: voiceMetadata?.language || patient.language || "English",
+
+            transcriptionMetadata: voiceMetadata,
+
             questionKey: null,
 
             questionType: null,
@@ -441,6 +488,7 @@ export default function ClinicalAssessment() {
         );
 
         setMessageInput("");
+        setVoiceMetadata(null);
 
         const controller = new AbortController();
         conversationAbortRef.current?.abort();
@@ -452,7 +500,7 @@ export default function ClinicalAssessment() {
                 await sendConversationTurn({
                     patient,
 
-                    vitals,
+                    vitals: committedVitals,
 
                     patientMessage,
 
@@ -537,7 +585,7 @@ export default function ClinicalAssessment() {
             if (response.safetyInterrupted === true) {
                 setSafetyPaused(true);
                 setInterruptionRules(Array.isArray(response.safety?.rules) ? response.safety.rules : []);
-                recognitionRef.current?.stop?.();
+                recognitionRef.current?.cancel?.();
                 window.speechSynthesis?.cancel?.();
             }
 
@@ -565,77 +613,45 @@ export default function ClinicalAssessment() {
             }
         }
     }
-    function startListening() {
+
+    function commitVitalField(field) {
+        setCommittedVitals((previous) => commitVital(previous, vitals, field));
+    }
+    async function startListening() {
         if (safetyPaused) return;
         setVoiceError("");
-
-        const SpeechRecognition =
-            window.SpeechRecognition ||
-            window.webkitSpeechRecognition;
-
-        if (!SpeechRecognition) {
-            setVoiceError(
-                "Speech recognition is unavailable in this browser. Type the response instead."
-            );
-
+        if (!navigator.onLine) {
+            setVoiceError("Voice transcription is unavailable offline. Type the response instead.");
             return;
         }
-
-        const recognition =
-            new SpeechRecognition();
-
-        recognition.lang =
-            SPEECH_LANGUAGE_CODES[
-            patient.language
-            ] || "en-IN";
-
-        recognition.continuous = false;
-        recognition.interimResults = true;
-
-        recognition.onstart = () => {
-            setIsListening(true);
-        };
-
-        recognition.onresult = (
-            event
-        ) => {
-            let transcript = "";
-
-            for (
-                let index =
-                    event.resultIndex;
-                index <
-                event.results.length;
-                index += 1
-            ) {
-                transcript +=
-                    event.results[index][0]
-                        .transcript;
-            }
-
-            setMessageInput(
-                transcript.trim()
-            );
-        };
-
-        recognition.onerror = (
-            event
-        ) => {
-            setVoiceError(
-                `Voice recognition error: ${event.error}. Text input remains available.`
-            );
-
-            setIsListening(false);
-        };
-
-        recognition.onend = () => {
-            setIsListening(false);
-        };
-
-        recognitionRef.current =
-            recognition;
-
-        recognition.start();
+        const recorder = createAudioRecorder({
+            onState: (state) => setIsListening(state === "recording"),
+            onElapsed: setRecordingSeconds,
+            onError: (error) => setVoiceError(error.message),
+            onStopped: async ({ blob, durationSeconds }) => {
+                const controller = new AbortController();
+                transcriptionAbortRef.current = controller;
+                setVoiceUploading(true);
+                try {
+                    const result = await transcribeRecording({ blob, language: patient.language, durationSeconds, signal: controller.signal });
+                    setMessageInput((current) => appendTranscript(current, result.transcript));
+                    setVoiceMetadata({ provider: result.provider, confidence: result.confidence, language: result.language,
+                        durationSeconds, translatedText: result.translatedText || null, warnings: result.warnings || [] });
+                } catch (error) {
+                    if (error.name !== "AbortError") setVoiceError(`${error.message} Typed input remains available.`);
+                } finally {
+                    setVoiceUploading(false);
+                    transcriptionAbortRef.current = null;
+                }
+            },
+        });
+        recognitionRef.current = recorder;
+        try {
+            await recorder.start();
+        } catch (error) {
+            const denied = error?.name === "NotAllowedError" || error?.name === "SecurityError";
+            setVoiceError(`${denied ? "Microphone permission was denied." : error.message} Typed input remains available.`);
+        }
     }
 
     function stopListening() {
@@ -644,36 +660,16 @@ export default function ClinicalAssessment() {
         setIsListening(false);
     }
 
-    function speakText(text) {
+    function speakText(message) {
         if (safetyPaused) return;
-        if (
-            !(
-                "speechSynthesis" in
-                window
-            )
-        ) {
-            setVoiceError(
-                "Voice playback is unavailable in this browser."
-            );
-
-            return;
-        }
-
-        window.speechSynthesis.cancel();
-
-        const utterance =
-            new SpeechSynthesisUtterance(
-                text
-            );
-
-        utterance.lang =
-            SPEECH_LANGUAGE_CODES[
-            patient.language
-            ] || "en-IN";
-
-        window.speechSynthesis.speak(
-            utterance
-        );
+        setVoiceError("");
+        const playback = speechPlaybackRef.current;
+        if (!playback) return setVoiceError("Voice playback is unavailable. Text remains available.");
+        const current = playback.getState();
+        if (current.activeId === message.id && current.status === "playing") return playback.pause();
+        if (current.activeId === message.id && current.status === "paused") return playback.resume();
+        const result = playback.play({ messageId: message.id, text: message.originalText, language: patient.language });
+        if (!result.ok) setVoiceError(`${result.error} Text remains available.`);
     }
 
     function updateSymptomStatus(
@@ -750,18 +746,45 @@ export default function ClinicalAssessment() {
         setAiAvailable(true);
         setSafetyPaused(false);
         setInterruptionRules([]);
+        setEmergencyHandoff(null);
+    }
+
+    function cancelListening() {
+        recognitionRef.current?.cancel?.();
+        transcriptionAbortRef.current?.abort();
+        setIsListening(false);
+        setVoiceUploading(false);
+        setRecordingSeconds(0);
+        setVoiceMetadata(null);
     }
 
     function resumeRoutineQuestions() {
         if (!canResumeRoutineQuestions(criticalWarnings)) return;
         setSafetyPaused(false);
         setInterruptionRules([]);
+        setEmergencyHandoff(null);
+    }
+
+    function confirmInitialFinding(symptomId) {
+        const result = confirmComplaintFinding(initialComplaintContext, symptomId);
+        setInitialComplaintContext(result.context);
+        if (result.symptom) setSymptoms((current) => mergeStructuredSymptoms(current, [result.symptom], initialComplaintContext.originalText));
+    }
+
+    function rejectInitialFinding(symptomId) {
+        setInitialComplaintContext((current) => rejectComplaintFinding(current, symptomId));
+    }
+
+    function markEmergencyHandoffInitiated() {
+        setEmergencyHandoff((current) => initiateEmergencyHandoff(current || createRequiredHandoff({ criticalRules: interruptionRules }), {
+            user, destinationType: handoffDestination, notes: handoffNotes,
+        }));
     }
 
     function proceedToEmergencyHandoff() {
         const assessmentData = createEmergencyHandoffPayload({
             patient,
-            vitals,
+            vitals: committedVitals,
             symptoms: formatSymptomsForBackend(symptoms),
             unmappedFindings,
             conversation,
@@ -771,12 +794,17 @@ export default function ClinicalAssessment() {
                 language: patient.language,
                 messageCount: conversation.length,
             },
+            emergencyHandoff: emergencyHandoff || createRequiredHandoff({ criticalRules: criticalWarnings.length ? criticalWarnings : interruptionRules }),
+            initialComplaintContext,
         });
+        assessmentData.draftId = draftId;
+        assessmentData.idempotencyKey = draftId;
+        saveAssessmentDraft(user, { draftId, step: "triage-result", assessment: assessmentData });
         sessionStorage.setItem("currentAssessmentDraft", JSON.stringify(assessmentData));
         navigate("/triage-result", { state: assessmentData });
     }
 
-    function validateAssessment() {
+    function validateAssessment(values = committedVitals) {
         const requiredFields = [
             "temperature",
             "heartRate",
@@ -790,7 +818,7 @@ export default function ClinicalAssessment() {
             requiredFields.filter(
                 (field) =>
                     String(
-                        vitals[field] ?? ""
+                        values[field] ?? ""
                     ).trim() === ""
             );
 
@@ -803,11 +831,11 @@ export default function ClinicalAssessment() {
         }
 
         const systolic = Number(
-            vitals.systolic
+            values.systolic
         );
 
         const diastolic = Number(
-            vitals.diastolic
+            values.diastolic
         );
 
         if (
@@ -843,14 +871,26 @@ export default function ClinicalAssessment() {
     }
 
     function continueToReview() {
-        if (!validateAssessment()) {
+        const finalCommittedVitals = commitAllVitals(vitals);
+        setCommittedVitals(finalCommittedVitals);
+        const finalCriticalWarnings = calculateCriticalWarnings(finalCommittedVitals, symptoms);
+        if (finalCriticalWarnings.length > 0) {
+            setSafetyPaused(true);
+            setInterruptionRules(finalCriticalWarnings);
+            setEmergencyHandoff((current) => current || createRequiredHandoff({ criticalRules: finalCriticalWarnings }));
+            return;
+        }
+        if (!validateAssessment(finalCommittedVitals)) {
             return;
         }
 
         const assessmentData = {
             patient,
+            draftId,
+            idempotencyKey: draftId,
 
-            vitals,
+            vitals: finalCommittedVitals,
+            committedVitals: finalCommittedVitals,
 
             symptoms:
                 formatSymptomsForBackend(
@@ -862,7 +902,7 @@ export default function ClinicalAssessment() {
             conversation,
 
             provisionalWarnings:
-                warnings,
+                calculateWarnings(finalCommittedVitals, symptoms),
 
             conversationMetadata: {
                 aiAvailable,
@@ -876,6 +916,7 @@ export default function ClinicalAssessment() {
                 messageCount:
                     conversation.length,
             },
+            initialComplaintContext,
         };
 
         sessionStorage.setItem(
@@ -884,6 +925,7 @@ export default function ClinicalAssessment() {
                 assessmentData
             )
         );
+        saveAssessmentDraft(user, { draftId, step: "verification", assessment: assessmentData });
 
         navigate(
             "/verification",
@@ -956,6 +998,7 @@ export default function ClinicalAssessment() {
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2">
+                        <ConnectivityIndicator />
                         <span
                             className={`inline-flex items-center gap-2 rounded-full px-3 py-2 text-sm font-semibold ${hasCriticalWarning
                                 ? "bg-white/15 text-white"
@@ -995,6 +1038,13 @@ export default function ClinicalAssessment() {
                                 તાત્કાલિક સુરક્ષા વિરામ / Immediate safety interruption
                             </h2>
 
+                            <div className="mt-3 flex flex-wrap items-center gap-2" aria-live="assertive">
+                                <span className="rounded-full bg-red-700 px-3 py-1 text-sm font-black text-white">Critical</span>
+                                <span className="text-sm font-bold">Immediate clinical escalation required.</span>
+                                <span className="text-xs">Triggered {emergencyHandoff?.triggeredAt ? new Date(emergencyHandoff.triggeredAt).toLocaleString() : "now"}</span>
+                            </div>
+                            <p className="mt-2 text-sm font-semibold">Patient: {patient.patientName || "Unregistered patient"}{patient.patientId ? ` · ${patient.patientId}` : ""}</p>
+
                             <p className="mt-1 text-sm">
                                 નિયમિત પ્રશ્નો રોકવામાં આવ્યા છે. તાત્કાલિક લાયક આરોગ્ય વ્યાવસાયિક દ્વારા મૂલ્યાંકન કરાવો. આ નિદાન નથી.
                             </p>
@@ -1006,9 +1056,30 @@ export default function ClinicalAssessment() {
                                     <li key={rule.id}>{rule.id} — {rule.title}: {String(rule.observedValue)}{rule.unit || ""} ({rule.operator} {String(rule.threshold)}{rule.unit || ""})</li>
                                 ))}
                             </ul>
+                            <div className="mt-4 grid gap-3 rounded-xl border border-red-300 bg-white/70 p-3 dark:bg-red-950/60 sm:grid-cols-2">
+                                <label className="text-sm font-semibold">Handoff destination
+                                    <select value={handoffDestination} disabled={emergencyHandoff?.status === "initiated"} onChange={(event) => setHandoffDestination(event.target.value)} className="mt-1 w-full rounded-lg border border-red-300 bg-white px-3 py-2 text-slate-900 disabled:opacity-70">
+                                        <option value="doctor">Designated doctor</option>
+                                        <option value="emergency_department">Emergency department</option>
+                                        <option value="ambulance_transport">Ambulance / transport pathway</option>
+                                        <option value="local_escalation">Local escalation pathway</option>
+                                    </select>
+                                </label>
+                                <label className="text-sm font-semibold">Concise handoff notes
+                                    <input value={handoffNotes} disabled={emergencyHandoff?.status === "initiated"} maxLength={500} onChange={(event) => setHandoffNotes(event.target.value)} className="mt-1 w-full rounded-lg border border-red-300 bg-white px-3 py-2 text-slate-900 disabled:opacity-70" placeholder="Optional factual note" />
+                                </label>
+                            </div>
+                            <p className="mt-3 text-sm font-bold" role="status">
+                                {emergencyHandoff?.status === "initiated"
+                                    ? emergencyHandoff.persistenceStatus === "server_saved" ? "Handoff initiated · Saved to server" : "Emergency handoff initiated locally · Not yet confirmed by server"
+                                    : "Emergency handoff required · No remote notification has been claimed"}
+                            </p>
                             <div className="mt-4 flex flex-wrap gap-2">
-                                <button type="button" onClick={proceedToEmergencyHandoff} className="rounded-xl bg-red-700 px-4 py-2 font-bold text-white hover:bg-red-800">
-                                    Emergency handoff
+                                <button type="button" disabled={emergencyHandoff?.status === "initiated"} onClick={markEmergencyHandoffInitiated} className="rounded-xl bg-red-700 px-4 py-2 font-bold text-white hover:bg-red-800 disabled:cursor-not-allowed disabled:opacity-60">
+                                    {emergencyHandoff?.status === "initiated" ? "Handoff Initiated" : "Mark Handoff Initiated"}
+                                </button>
+                                <button type="button" onClick={proceedToEmergencyHandoff} className="rounded-xl border border-red-700 bg-white px-4 py-2 font-bold text-red-800 dark:bg-red-950 dark:text-red-100">
+                                    Continue to Emergency Summary
                                 </button>
                                 <button type="button" disabled={criticalWarnings.length > 0} onClick={resumeRoutineQuestions} className="rounded-xl border border-red-500 bg-white px-4 py-2 font-bold text-red-800 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-red-950 dark:text-red-100">
                                     Resume routine questions
@@ -1045,6 +1116,29 @@ export default function ClinicalAssessment() {
                         </p>
                     </div>
                 </section>
+
+                {initialComplaintContext?.originalText?.trim() && (
+                    <section className="mb-6 rounded-2xl border border-blue-200 bg-blue-50 p-4 shadow-sm">
+                        <h2 className="font-bold text-blue-950">Initial complaint</h2>
+                        <p className="mt-2 whitespace-pre-wrap text-sm text-blue-900">{initialComplaintContext.originalText}</p>
+                        <p className="mt-1 text-xs font-semibold text-blue-700">Original language: {initialComplaintContext.language} · Provisional context only · Not used for triage</p>
+                        {initialComplaintError && <p className="mt-2 text-sm text-amber-800">{initialComplaintError} Continue with the patient conversation.</p>}
+                        {pendingComplaintFindings(initialComplaintContext).length > 0 && (
+                            <div className="mt-3 flex flex-wrap gap-2">
+                                {pendingComplaintFindings(initialComplaintContext).map((finding) => (
+                                    <div key={finding.id} className="rounded-xl border border-blue-200 bg-white p-3 text-sm">
+                                        <p className="font-semibold">{finding.name || finding.id}</p>
+                                        <p className="text-xs text-slate-500">Needs nurse verification{finding.duration ? ` · ${finding.duration}` : " · duration unspecified"}</p>
+                                        <div className="mt-2 flex gap-2">
+                                            <button type="button" onClick={() => confirmInitialFinding(finding.id)} className="rounded-lg bg-blue-700 px-3 py-1.5 font-semibold text-white">Confirm</button>
+                                            <button type="button" onClick={() => rejectInitialFinding(finding.id)} className="rounded-lg border border-slate-300 px-3 py-1.5 font-semibold">Reject</button>
+                                        </div>
+                                    </div>
+                                ))}
+                            </div>
+                        )}
+                    </section>
+                )}
 
                 <div className="grid gap-6 xl:grid-cols-[1.15fr_0.85fr]">
                     <section className="flex h-[clamp(30rem,72dvh,48rem)] min-h-0 flex-col overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-sm">
@@ -1103,21 +1197,28 @@ export default function ClinicalAssessment() {
                                                         : "Clinical Assistant"}
                                                 </p>
 
-                                                {message.role ===
-                                                    "assistant" && (
+                                                {isPatientFacingSpeechMessage(message) && (
+                                                    <div className="flex items-center gap-1">
                                                         <button
                                                             type="button"
-                                                            onClick={() =>
-                                                                speakText(
-                                                                    message.originalText
-                                                                )
-                                                            }
+                                                            onClick={() => speakText(message)}
                                                             className="rounded-full p-1 hover:bg-slate-100"
-                                                            aria-label="Play assistant response"
+                                                            aria-label={speechState.messageId === message.id && speechState.status === "playing" ? "Pause assistant response" : speechState.messageId === message.id && speechState.status === "paused" ? "Resume assistant response" : "Play assistant response"}
+                                                            title={speechState.messageId === message.id && speechState.status === "playing" ? "Pause" : speechState.messageId === message.id && speechState.status === "paused" ? "Resume" : "Play"}
                                                         >
-                                                            <Volume2 className="h-4 w-4 text-blue-600" />
+                                                            {speechState.messageId === message.id && speechState.status === "loading"
+                                                                ? <LoaderCircle className="h-4 w-4 animate-spin text-blue-600" />
+                                                                : speechState.messageId === message.id && speechState.status === "playing"
+                                                                    ? <Pause className="h-4 w-4 text-blue-600" />
+                                                                    : <Volume2 className="h-4 w-4 text-blue-600" />}
                                                         </button>
-                                                    )}
+                                                        {speechState.messageId === message.id && speechState.status !== "idle" && (
+                                                            <button type="button" onClick={() => speechPlaybackRef.current.stop()} className="rounded-full p-1 hover:bg-slate-100" aria-label="Stop assistant response" title="Stop">
+                                                                <Square className="h-3.5 w-3.5 text-slate-600" />
+                                                            </button>
+                                                        )}
+                                                    </div>
+                                                )}
                                             </div>
 
                                             <p className="leading-6">
@@ -1169,6 +1270,13 @@ export default function ClinicalAssessment() {
                                 </div>
                             )}
 
+                            {(isListening || voiceUploading) && (
+                                <div className="mb-3 flex items-center justify-between rounded-xl border border-blue-200 bg-blue-50 p-3 text-sm text-blue-800">
+                                    <span>{isListening ? `Recording ${recordingSeconds}s / 30s` : "Transcribing recording..."}</span>
+                                    <button type="button" onClick={cancelListening} className="font-semibold underline">Cancel</button>
+                                </div>
+                            )}
+
                             <div className="flex gap-2">
                                 <button
                                     type="button"
@@ -1177,7 +1285,7 @@ export default function ClinicalAssessment() {
                                             ? stopListening
                                             : startListening
                                     }
-                                    disabled={safetyPaused}
+                                    disabled={safetyPaused || voiceUploading}
                                     className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-xl text-white transition ${isListening
                                         ? "animate-pulse bg-red-600"
                                         : "bg-blue-600 hover:bg-blue-700"
@@ -1217,7 +1325,7 @@ export default function ClinicalAssessment() {
                                     }}
                                     placeholder={
                                         isListening
-                                            ? "Listening..."
+                                            ? "Recording..."
                                             : `Speak or type in ${patient.language}...`
                                     }
                                     className="min-w-0 flex-1 rounded-xl border border-slate-300 px-4 py-3 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100 disabled:bg-slate-100"
@@ -1227,6 +1335,7 @@ export default function ClinicalAssessment() {
                                     type="button"
                                     disabled={
                                         conversationLoading ||
+                                        voiceUploading ||
                                         safetyPaused ||
                                         !messageInput.trim()
                                     }
@@ -1241,7 +1350,7 @@ export default function ClinicalAssessment() {
                             </div>
 
                             <p className="mt-2 text-xs text-slate-400">
-                                Current microphone capture uses browser speech recognition. The next integration replaces this layer with offline Whisper.
+                                Voice is transcribed into the text box for review. It is sent to the clinical conversation only when the nurse selects Send; typed entry always remains available.
                             </p>
                         </div>
                     </section>
@@ -1283,6 +1392,7 @@ export default function ClinicalAssessment() {
                                                     event.target.value
                                                 )
                                             }
+                                            onBlur={() => commitVitalField("temperature")}
                                             className="min-w-0 flex-1 rounded-l-xl border border-slate-300 px-3 py-3 outline-none focus:border-blue-500"
                                         />
 
@@ -1309,6 +1419,7 @@ export default function ClinicalAssessment() {
                                                     event.target.value
                                                 )
                                             }
+                                            onBlur={() => commitVitalField("heartRate")}
                                             className="min-w-0 flex-1 rounded-l-xl border border-slate-300 px-3 py-3 outline-none focus:border-blue-500"
                                         />
 
@@ -1335,6 +1446,7 @@ export default function ClinicalAssessment() {
                                                     event.target.value
                                                 )
                                             }
+                                            onBlur={() => commitVitalField("systolic")}
                                             placeholder="120"
                                             className="min-w-0 rounded-l-xl border border-slate-300 px-3 py-3 outline-none focus:border-blue-500"
                                         />
@@ -1354,6 +1466,7 @@ export default function ClinicalAssessment() {
                                                     event.target.value
                                                 )
                                             }
+                                            onBlur={() => commitVitalField("diastolic")}
                                             placeholder="80"
                                             className="min-w-0 border border-slate-300 px-3 py-3 outline-none focus:border-blue-500"
                                         />
@@ -1381,6 +1494,7 @@ export default function ClinicalAssessment() {
                                                     event.target.value
                                                 )
                                             }
+                                            onBlur={() => commitVitalField("oxygen")}
                                             className="min-w-0 flex-1 rounded-l-xl border border-slate-300 px-3 py-3 outline-none focus:border-blue-500"
                                         />
 
@@ -1407,6 +1521,7 @@ export default function ClinicalAssessment() {
                                                     event.target.value
                                                 )
                                             }
+                                            onBlur={() => commitVitalField("respiratoryRate")}
                                             className="min-w-0 flex-1 rounded-l-xl border border-slate-300 px-3 py-3 outline-none focus:border-blue-500"
                                         />
 

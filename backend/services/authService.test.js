@@ -1,4 +1,7 @@
 import assert from "node:assert/strict";
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
 import test from "node:test";
 import {
   assertProductionAuthenticationConfiguration,
@@ -8,7 +11,12 @@ import {
   issueAccessToken,
   validateAuthenticationConfiguration,
   verifyAccessToken,
+  normalizeStaffRole,
 } from "./authService.js";
+
+const identityDirectory = await fs.mkdtemp(path.join(os.tmpdir(), "ruralcare-identity-"));
+process.env.RURALCARE_IDENTITY_DATA_FILE = path.join(identityDirectory, "identity.json");
+test.after(async () => fs.rm(identityDirectory, { recursive: true, force: true }));
 
 const TEST_PASSWORD = ["test", "password"].join("-");
 process.env.RURALCARE_AUTH_SECRET = "x".repeat(32);
@@ -19,7 +27,7 @@ process.env.RURALCARE_AUTH_USERS_JSON = JSON.stringify([
 ]);
 
 test("development authentication accepts every canonical Phase 4A role", () => {
-  for (const [username, role] of [["nurse", "nurse"], ["doctor", "doctor"], ["admin", "hospital_admin"]]) {
+  for (const [username, role] of [["nurse", "nurse"], ["doctor", "doctor"], ["admin", "hospital-admin"]]) {
     const user = authenticateStaff(username, TEST_PASSWORD);
     assert.equal(user.role, role);
     assert.equal(user.hospitalId, "demo-hospital");
@@ -28,6 +36,12 @@ test("development authentication accepts every canonical Phase 4A role", () => {
     assert.deepEqual(Object.keys(user).sort(), ["displayName", "hospitalId", "role", "staffId", "username"]);
   }
   assert.equal(authenticateStaff("nurse", "wrong"), null);
+});
+
+test("legacy hospital administrator spellings normalize to the established canonical role", () => {
+  assert.equal(normalizeStaffRole("hospital-admin"), "hospital-admin");
+  assert.equal(normalizeStaffRole("hospital administrator"), "hospital-admin");
+  assert.equal(normalizeStaffRole("hospital_admin"), "hospital-admin");
 });
 
 test("signed access tokens reject malformed, tampered and expired values", () => {

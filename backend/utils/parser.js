@@ -18,11 +18,13 @@ function cleanString(value) {
 
 export function parseAssessment(body = {}) {
   const patient = {
+    patientId: cleanString(body.patient?.patientId),
     patientName: cleanString(body.patient?.patientName),
     age: toNumber(body.patient?.age),
     gender: cleanString(body.patient?.gender),
     language: cleanString(body.patient?.language),
     notes: cleanString(body.patient?.notes),
+    phone: cleanString(body.patient?.phone),
   };
 
   const vitals = {

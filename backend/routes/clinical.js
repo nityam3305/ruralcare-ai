@@ -9,7 +9,12 @@ import {
 } from "../services/ollamaService.js";
 
 import {
+  createAssessmentFingerprint,
+  getIdempotentAssessment,
+  resolvePatientContext,
   saveAssessment,
+  saveIdempotentAssessment,
+  validIdempotencyKey,
 } from "../services/auditService.js";
 
 import {
@@ -44,6 +49,51 @@ const router = express.Router();
 
 const MAX_AI_ATTEMPTS = 2;
 const RETRY_DELAY_MS = 500;
+const HANDOFF_DESTINATIONS = new Set(["doctor", "emergency_department", "ambulance_transport", "local_escalation"]);
+
+function validTimestamp(value, fallback) {
+  const parsed = new Date(typeof value === "string" ? value : "");
+  return Number.isFinite(parsed.getTime()) ? parsed.toISOString() : fallback;
+}
+
+function sanitizeInitialComplaintContext(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const originalText = typeof value.originalText === "string" ? value.originalText.slice(0, 2000) : "";
+  if (!originalText.trim()) return null;
+  return {
+    source: "initial-complaint", originalText,
+    translatedText: typeof value.translatedText === "string" ? value.translatedText.slice(0, 2000) : null,
+    language: typeof value.language === "string" ? value.language.trim().slice(0, 40) : "",
+    verified: false,
+    extractionStatus: ["pending", "complete", "failed"].includes(value.extractionStatus) ? value.extractionStatus : "complete",
+    findings: Array.isArray(value.findings) ? value.findings.slice(0, 30).map((finding) => ({
+      id: typeof finding?.id === "string" ? finding.id.slice(0, 100) : "",
+      name: typeof finding?.name === "string" ? finding.name.slice(0, 160) : "",
+      reviewStatus: ["confirmed", "rejected"].includes(finding?.reviewStatus) ? finding.reviewStatus : null,
+      verified: false,
+      duration: typeof finding?.duration === "string" && finding.duration.trim() ? finding.duration.trim().slice(0, 120) : null,
+    })).filter((finding) => finding.id) : [],
+  };
+}
+
+export function buildEmergencyHandoff({ input, safety, auth, createdAt }) {
+  if (!safety?.active) return null;
+  const requested = input && typeof input === "object" ? input : {};
+  const status = requested.status === "initiated" ? "initiated" : "required";
+  const destinationType = HANDOFF_DESTINATIONS.has(requested.destinationType) ? requested.destinationType : null;
+  const notes = typeof requested.notes === "string" && requested.notes.trim() ? requested.notes.trim().slice(0, 500) : null;
+  return {
+    status,
+    triggeredAt: validTimestamp(requested.triggeredAt, createdAt),
+    initiatedAt: status === "initiated" ? validTimestamp(requested.initiatedAt, createdAt) : null,
+    initiatedBy: status === "initiated" ? { userId: auth.staffId, role: auth.role } : null,
+    reasonCodes: [...new Set((safety.rules || []).map((rule) => rule.id).filter(Boolean))],
+    destinationType,
+    notes,
+    persistenceStatus: "server_saved",
+    serverPersistedAt: createdAt,
+  };
+}
 
 function wait(milliseconds) {
   return new Promise((resolve) => {
@@ -166,6 +216,24 @@ router.post(
     const trace =
       createInitialTrace();
 
+    const idempotencyKey = typeof req.body?.idempotencyKey === "string" ? req.body.idempotencyKey.trim() : "";
+    if (idempotencyKey && !validIdempotencyKey(idempotencyKey)) {
+      return res.status(400).json({ success: false, requestId, error: "Invalid assessment idempotency key." });
+    }
+    const idempotencyFingerprint = idempotencyKey ? createAssessmentFingerprint(req.body) : "";
+    if (idempotencyKey) {
+      const replay = await getIdempotentAssessment({
+        key: idempotencyKey, fingerprint: idempotencyFingerprint,
+        hospitalId: req.auth.hospitalId, staffId: req.auth.staffId,
+      });
+      if (replay.status === "match") {
+        const replayBody = { ...replay.assessment };
+        delete replayBody.idempotency;
+        return res.status(200).json({ ...replayBody, idempotencyReplay: true });
+      }
+      if (replay.status === "conflict") return res.status(409).json({ success: false, requestId, error: "Assessment submission key conflicts with an existing record." });
+    }
+
     console.log("");
     console.log(
       `[${requestId}] Assessment started: ${assessmentId}`
@@ -181,6 +249,9 @@ router.post(
       const emergencyRequested = req.body?.emergencyInterruption === true;
       const parsedInput = parseAssessment(req.body);
       const preflightSafety = evaluateImmediateCriticalSafety(parsedInput);
+      const emergencyHandoff = emergencyRequested && preflightSafety.active
+        ? buildEmergencyHandoff({ input: req.body?.emergencyHandoff, safety: preflightSafety, auth: req.auth, createdAt })
+        : null;
       const validation = emergencyRequested && preflightSafety.active
         ? validateEmergencyAssessment(req.body)
         : validateAssessment(req.body);
@@ -232,7 +303,12 @@ router.post(
       const parsingTimer =
         createTimer();
 
-      const { patient, vitals, symptoms } = parsedInput;
+      const { patient: resolvedPatient, patientHistory } = await resolvePatientContext(
+        parsedInput.patient,
+        { hospitalId: req.auth.hospitalId }
+      );
+      const patient = resolvedPatient;
+      const { vitals, symptoms } = parsedInput;
 
       trace.parsing = {
         status: "completed",
@@ -286,6 +362,8 @@ router.post(
         vitals,
         symptoms,
         triageResult,
+        patientHistory,
+        unmappedFindings: Array.isArray(req.body?.unmappedFindings) ? req.body.unmappedFindings : [],
       };
 
       console.log(
@@ -318,7 +396,7 @@ router.post(
       try {
         if (emergencyRequested && preflightSafety.active) {
           clinicalReasoning = {
-            ...createFallbackReasoning(triageResult),
+            ...createFallbackReasoning(triageResult, patientHistory),
             summary: preflightSafety.instruction,
             keyConcerns: preflightSafety.rules.map((rule) => rule.reason),
             suggestedQuestions: [],
@@ -441,7 +519,8 @@ router.post(
 
         clinicalReasoning =
           createFallbackReasoning(
-            triageResult
+            triageResult,
+            patientHistory
           );
 
         trace.sanitization = {
@@ -482,11 +561,14 @@ router.post(
         patient,
         vitals,
         symptoms,
+        patientHistory,
 
         emergencyInterruption: emergencyRequested && preflightSafety.active,
         safetyInterrupted: emergencyRequested && preflightSafety.active,
         interruptionReason: emergencyRequested && preflightSafety.active ? "critical_safety_trigger" : null,
         immediateSafety: emergencyRequested && preflightSafety.active ? preflightSafety : null,
+        emergencyHandoff,
+        initialComplaintContext: sanitizeInitialComplaintContext(req.body?.initialComplaintContext),
         conversation: Array.isArray(req.body?.conversation) ? req.body.conversation : [],
         unmappedFindings: Array.isArray(req.body?.unmappedFindings) ? req.body.unmappedFindings : [],
         conversationMetadata: req.body?.conversationMetadata && typeof req.body.conversationMetadata === "object"
@@ -505,9 +587,20 @@ router.post(
           clinicalReasoning
             .suggestedQuestions,
 
+        historicalContext: clinicalReasoning.historicalContext || [],
+        relevantChangesFromPriorAssessments: clinicalReasoning.relevantChangesFromPriorAssessments || [],
+        clinicianAttentionPoints: clinicalReasoning.clinicianAttentionPoints || [],
+
         clinicalReasoning,
 
         aiMetadata,
+
+        reasoningHistoryMetadata: {
+          included: Array.isArray(patientHistory?.completedAssessments) && patientHistory.completedAssessments.length > 0,
+          availableCompletedAssessmentCount: Array.isArray(patientHistory?.completedAssessments) ? patientHistory.completedAssessments.length : 0,
+          selectedAssessmentCount: Array.isArray(patientHistory?.completedAssessments) ? Math.min(5, patientHistory.completedAssessments.length) : 0,
+          maximumAssessmentsSent: 5,
+        },
 
         assessmentTrace: trace,
 
@@ -561,9 +654,18 @@ router.post(
           },
         };
 
-        await saveAssessment(
-          auditRecord
-        );
+        const persistenceResult = idempotencyKey
+          ? await saveIdempotentAssessment(auditRecord, {
+              key: idempotencyKey, fingerprint: idempotencyFingerprint,
+              hospitalId: req.auth.hospitalId, staffId: req.auth.staffId,
+            })
+          : { assessment: await saveAssessment(auditRecord), replay: false };
+
+        if (persistenceResult.replay) {
+          const replayBody = { ...persistenceResult.assessment };
+          delete replayBody.idempotency;
+          return res.status(200).json({ ...replayBody, idempotencyReplay: true });
+        }
 
         trace.persistence = {
           status: "completed",
@@ -574,6 +676,9 @@ router.post(
             ),
         };
       } catch (error) {
+        if (error?.code === "IDEMPOTENCY_CONFLICT") {
+          return res.status(409).json({ success: false, requestId, error: "Assessment submission key conflicts with an existing record." });
+        }
         trace.persistence = {
           status: "failed",
 
@@ -611,6 +716,14 @@ router.post(
         .status(200)
         .json(responseBody);
     } catch (error) {
+      if (error?.code === "PATIENT_ID_NOT_FOUND") {
+        return res.status(400).json({
+          success: false,
+          requestId,
+          assessmentId,
+          error: "Selected patient was not found in this hospital.",
+        });
+      }
       /*
         Unexpected programming or infrastructure errors
         are passed to the centralized error handler.

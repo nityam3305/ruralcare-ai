@@ -12,6 +12,7 @@ import {
 import {
   generateJsonWithProviders,
 } from "./aiProvider.js";
+import { buildClinicalReasoningContext } from "./clinicalHistoryContext.js";
 
 /*
   RuralCare AI — Safe Ollama Service
@@ -66,11 +67,11 @@ function extractJSON(text) {
 
 function cleanString(value) {
   return typeof value === "string"
-    ? value.trim()
+    ? value.trim().slice(0, 1200)
     : "";
 }
 
-function cleanStringArray(value) {
+function cleanStringArray(value, limit = 8) {
   if (!Array.isArray(value)) {
     return [];
   }
@@ -80,11 +81,12 @@ function cleanStringArray(value) {
       (item) =>
         typeof item === "string"
     )
-    .map((item) => item.trim())
-    .filter(Boolean);
+    .map((item) => item.trim().slice(0, 500))
+    .filter(Boolean)
+    .slice(0, limit);
 }
 
-function normalizeAIResponse(parsed) {
+export function normalizeAIResponse(parsed) {
   /*
     The new prompt requests keyFindings.
 
@@ -118,6 +120,10 @@ function normalizeAIResponse(parsed) {
       cleanStringArray(
         parsed?.suggestedQuestions
       ),
+
+    historicalContext: cleanStringArray(parsed?.historicalContext),
+    relevantChangesFromPriorAssessments: cleanStringArray(parsed?.relevantChangesFromPriorAssessments),
+    clinicianAttentionPoints: cleanStringArray(parsed?.clinicianAttentionPoints),
   };
 }
 
@@ -212,12 +218,8 @@ export async function checkOllamaStatus() {
 export async function generateClinicalReasoning(
   assessment
 ) {
-  const {
-    patient = {},
-    vitals = {},
-    symptoms = [],
-    triageResult = {},
-  } = assessment || {};
+  const { patient = {}, vitals = {}, symptoms = [], triageResult = {} } = assessment || {};
+  const reasoningContext = buildClinicalReasoningContext(assessment);
 
   /*
     The replacement promptBuilder expects "triage",
@@ -226,16 +228,13 @@ export async function generateClinicalReasoning(
   */
   const prompt =
     buildClinicalPrompt({
-      patient,
-      vitals,
-      symptoms,
-      triage: triageResult,
+      ...reasoningContext,
     });
 
   const providerResult =
     await generateJsonWithProviders({
       prompt,
-      maxTokens: 500,
+      maxTokens: 750,
       validateResult: ({ text }) => {
         const normalizedResponse =
           normalizeAIResponse(
@@ -392,6 +391,10 @@ function createSafeFallback({
       cleanStringArray(
         fallback.suggestedQuestions
       ),
+
+    historicalContext: cleanStringArray(fallback.historicalContext),
+    relevantChangesFromPriorAssessments: cleanStringArray(fallback.relevantChangesFromPriorAssessments),
+    clinicianAttentionPoints: cleanStringArray(fallback.clinicianAttentionPoints),
 
     source:
       "deterministic-fallback",

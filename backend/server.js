@@ -16,9 +16,13 @@ import completedAssessmentsRouter from "./routes/completedAssessments.js";
 import conversationRouter from "./routes/conversation.js";
 import doctorReviewRouter from "./routes/doctorReview.js";
 import healthRouter from "./routes/health.js";
+import hospitalAdminRouter from "./routes/hospitalAdmin.js";
 import ollamaRouter from "./routes/ollama.js";
+import patientsRouter from "./routes/patients.js";
 import queueRouter from "./routes/queue.js";
 import statisticsRouter from "./routes/statistics.js";
+import transcriptionRouter from "./routes/transcription.js";
+import careOrdersRouter from "./routes/careOrders.js";
 
 import {
   errorHandler,
@@ -153,6 +157,15 @@ app.use(
   conversationRouter
 );
 
+app.use("/api/care-orders", requireAuth, requireRoles("nurse", "doctor", "hospital-admin"), careOrdersRouter);
+
+app.use(
+  "/api/transcription",
+  requireAuth,
+  requireRoles("nurse"),
+  transcriptionRouter
+);
+
 app.use(
   "/api/clinical-reasoning",
   requireAuth,
@@ -170,29 +183,43 @@ app.use(
 app.use(
   "/api/queue",
   requireAuth,
-  requireRoles("nurse", "doctor", "hospital_admin"),
+  requireRoles("nurse", "doctor", "hospital-admin"),
   queueRouter
 );
 
 app.use(
   "/api/assessments",
   requireAuth,
-  requireRoles("nurse", "doctor", "hospital_admin"),
+  requireRoles("nurse", "doctor", "hospital-admin"),
   assessmentRouter
 );
 
 app.use(
   "/api/completed-assessments",
   requireAuth,
-  requireRoles("doctor", "hospital_admin"),
+  requireRoles("doctor", "hospital-admin"),
   completedAssessmentsRouter
+);
+
+app.use(
+  "/api/patients",
+  requireAuth,
+  requireRoles("nurse", "doctor", "hospital-admin"),
+  patientsRouter
 );
 
 app.use(
   "/api/statistics",
   requireAuth,
-  requireRoles("nurse", "doctor", "hospital_admin"),
+  requireRoles("nurse", "doctor", "hospital-admin"),
   statisticsRouter
+);
+
+app.use(
+  "/api/hospital-admin",
+  requireAuth,
+  requireRoles("hospital-admin"),
+  hospitalAdminRouter
 );
 
 app.use(

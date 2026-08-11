@@ -1,9 +1,12 @@
 import crypto from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 
 export const STAFF_ROLES = Object.freeze({
   NURSE: "nurse",
   DOCTOR: "doctor",
-  HOSPITAL_ADMIN: "hospital_admin",
+  HOSPITAL_ADMIN: "hospital-admin",
 });
 
 const TOKEN_TTL_SECONDS = 8 * 60 * 60;
@@ -12,6 +15,40 @@ const SALT_HEX_LENGTH = 32;
 const DERIVED_KEY_BYTES = 32;
 const IDENTIFIER_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 const SCRYPT_OPTIONS = Object.freeze({ N: 16384, r: 8, p: 1, maxmem: 64 * 1024 * 1024 });
+const currentDirectory = path.dirname(fileURLToPath(import.meta.url));
+
+function identityDataFile() {
+  return clean(process.env.RURALCARE_IDENTITY_DATA_FILE) || path.resolve(currentDirectory, "../data/identity.json");
+}
+
+function emptyIdentityState() {
+  return { version: 1, hospitals: [], staff: [], statusOverrides: [], auditEvents: [] };
+}
+
+function readIdentityState() {
+  try {
+    if (!fs.existsSync(identityDataFile())) return emptyIdentityState();
+    const parsed = JSON.parse(fs.readFileSync(identityDataFile(), "utf8"));
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+      ? { ...emptyIdentityState(), ...parsed }
+      : emptyIdentityState();
+  } catch {
+    return emptyIdentityState();
+  }
+}
+
+function writeIdentityState(state) {
+  const file = identityDataFile();
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const temporary = `${file}.tmp`;
+  fs.writeFileSync(temporary, JSON.stringify(state, null, 2), { encoding: "utf8", mode: 0o600 });
+  fs.renameSync(temporary, file);
+}
+
+export function normalizeStaffRole(value) {
+  const role = clean(value).toLowerCase().replace(/[ -]+/g, "_");
+  return role === "hospital_admin" || role === "hospital_administrator" ? STAFF_ROLES.HOSPITAL_ADMIN : role;
+}
 
 function clean(value) {
   return typeof value === "string" ? value.trim() : "";
@@ -44,7 +81,15 @@ function parseUsersSource() {
 }
 
 function configuredUsers() {
-  return parseUsersSource().users;
+  const state = readIdentityState();
+  const overrides = new Map(state.statusOverrides.map((item) => [clean(item.username).toLowerCase(), item.active !== false]));
+  const combined = [...parseUsersSource().users, ...state.staff];
+  const byUsername = new Map();
+  for (const user of combined) {
+    const username = clean(user?.username).toLowerCase();
+    if (username) byUsername.set(username, { ...user, role: normalizeStaffRole(user.role), active: overrides.has(username) ? overrides.get(username) : user.active !== false });
+  }
+  return [...byUsername.values()];
 }
 
 function signingSecret() {
@@ -64,7 +109,7 @@ export function publicStaffIdentity(user) {
   return {
     username: clean(source.username).toLowerCase(),
     displayName: clean(source.displayName),
-    role: clean(source.role),
+    role: normalizeStaffRole(source.role),
     hospitalId: clean(source.hospitalId),
     staffId: clean(source.staffId),
   };
@@ -140,7 +185,7 @@ export function authenticationConfigured() {
 
 export function authenticateStaff(username, password) {
   const normalized = clean(username).toLowerCase();
-  const user = configuredUsers().find((candidate) => clean(candidate.username).toLowerCase() === normalized && validCredential(candidate));
+  const user = configuredUsers().find((candidate) => clean(candidate.username).toLowerCase() === normalized && candidate.active !== false && validCredential(candidate));
   return user && verifyPassword(password, user) ? publicStaffIdentity(user) : null;
 }
 
@@ -164,7 +209,13 @@ export function verifyAccessToken(token, { now = Date.now() } = {}) {
   try {
     const parsed = JSON.parse(Buffer.from(payload, "base64url").toString("utf8"));
     if (!validIdentity(parsed) || !Number.isFinite(parsed.exp) || parsed.exp <= Math.floor(now / 1000)) return null;
-    return publicStaffIdentity(parsed);
+    const identity = publicStaffIdentity(parsed);
+    const current = configuredUsers().find((candidate) => {
+      const safe = publicStaffIdentity(candidate);
+      return candidate.active !== false && safe.username === identity.username && safe.staffId === identity.staffId &&
+        safe.hospitalId === identity.hospitalId && safe.role === identity.role;
+    });
+    return current ? identity : null;
   } catch { return null; }
 }
 
@@ -203,3 +254,106 @@ export function createLoginThrottle({ maxAttempts = 5, windowMs = 15 * 60 * 1000
 }
 
 export const loginThrottle = createLoginThrottle();
+
+function adminStaffProjection(user) {
+  return { ...publicStaffIdentity(user), active: user.active !== false, createdAt: user.createdAt || null };
+}
+
+function requireAdminHospital(actor) {
+  const identity = publicStaffIdentity(actor);
+  if (identity.role !== STAFF_ROLES.HOSPITAL_ADMIN || !validIdentity(identity)) throw Object.assign(new Error("Access denied."), { statusCode: 403 });
+  return identity;
+}
+
+function addAdminAudit(state, actor, action, targetStaffId = null) {
+  state.auditEvents = [...state.auditEvents, {
+    eventId: crypto.randomUUID(), action, hospitalId: actor.hospitalId,
+    actorStaffId: actor.staffId, targetStaffId, createdAt: new Date().toISOString(),
+  }].slice(-2000);
+}
+
+export function listHospitalStaff(actor) {
+  const admin = requireAdminHospital(actor);
+  return configuredUsers().filter((user) => publicStaffIdentity(user).hospitalId === admin.hospitalId)
+    .map(adminStaffProjection).sort((a, b) => a.displayName.localeCompare(b.displayName));
+}
+
+export function createHospitalStaff(actor, input = {}) {
+  const admin = requireAdminHospital(actor);
+  const username = clean(input.username).toLowerCase();
+  const displayName = clean(input.displayName);
+  const role = normalizeStaffRole(input.role);
+  const password = boundedPassword(input.password);
+  if (!IDENTIFIER_PATTERN.test(username) || displayName.length < 1 || displayName.length > 160 ||
+      ![STAFF_ROLES.NURSE, STAFF_ROLES.DOCTOR].includes(role) || password === null || Buffer.byteLength(password, "utf8") < 8) {
+    throw Object.assign(new Error("Staff account details are invalid."), { statusCode: 400 });
+  }
+  if (configuredUsers().some((user) => publicStaffIdentity(user).username === username)) {
+    throw Object.assign(new Error("Username is already in use."), { statusCode: 409 });
+  }
+  const state = readIdentityState();
+  const user = {
+    username, displayName, role, hospitalId: admin.hospitalId,
+    staffId: `${role}-${crypto.randomUUID()}`, passwordHash: createPasswordHash(password),
+    active: true, createdAt: new Date().toISOString(),
+  };
+  state.staff.push(user);
+  addAdminAudit(state, admin, "staff_created", user.staffId);
+  writeIdentityState(state);
+  return adminStaffProjection(user);
+}
+
+export function setHospitalStaffActive(actor, staffId, active) {
+  const admin = requireAdminHospital(actor);
+  if (typeof active !== "boolean") throw Object.assign(new Error("Active status must be boolean."), { statusCode: 400 });
+  const target = configuredUsers().find((user) => {
+    const safe = publicStaffIdentity(user);
+    return safe.staffId === clean(staffId) && safe.hospitalId === admin.hospitalId;
+  });
+  if (!target) throw Object.assign(new Error("Staff account not found."), { statusCode: 404 });
+  if (publicStaffIdentity(target).role === STAFF_ROLES.HOSPITAL_ADMIN) {
+    throw Object.assign(new Error("Hospital administrator accounts cannot be changed here."), { statusCode: 400 });
+  }
+  const state = readIdentityState();
+  const username = publicStaffIdentity(target).username;
+  state.statusOverrides = state.statusOverrides.filter((item) => clean(item.username).toLowerCase() !== username);
+  state.statusOverrides.push({ username, active, updatedAt: new Date().toISOString() });
+  addAdminAudit(state, admin, active ? "staff_activated" : "staff_deactivated", publicStaffIdentity(target).staffId);
+  writeIdentityState(state);
+  return { ...adminStaffProjection(target), active };
+}
+
+export function getHospitalProfile(actor) {
+  const admin = requireAdminHospital(actor);
+  const stored = readIdentityState().hospitals.find((hospital) => clean(hospital.hospitalId) === admin.hospitalId);
+  return stored || { hospitalId: admin.hospitalId, hospitalName: admin.hospitalId, location: "", contact: "", active: true, createdAt: null };
+}
+
+export function updateHospitalProfile(actor, input = {}) {
+  const admin = requireAdminHospital(actor);
+  const hospitalName = clean(input.hospitalName);
+  const location = clean(input.location);
+  const contact = clean(input.contact);
+  if (!hospitalName || hospitalName.length > 160 || location.length > 240 || contact.length > 160) {
+    throw Object.assign(new Error("Hospital profile details are invalid."), { statusCode: 400 });
+  }
+  const state = readIdentityState();
+  const existingIndex = state.hospitals.findIndex((hospital) => clean(hospital.hospitalId) === admin.hospitalId);
+  const existing = existingIndex >= 0 ? state.hospitals[existingIndex] : null;
+  const profile = { hospitalId: admin.hospitalId, hospitalName, location, contact, active: true, createdAt: existing?.createdAt || new Date().toISOString(), updatedAt: new Date().toISOString() };
+  if (existingIndex >= 0) state.hospitals[existingIndex] = profile; else state.hospitals.push(profile);
+  addAdminAudit(state, admin, "hospital_profile_updated");
+  writeIdentityState(state);
+  return profile;
+}
+
+export function getHospitalAdministrativeAuditEvents(actor) {
+  const admin = requireAdminHospital(actor);
+  return readIdentityState().auditEvents
+    .filter((event) => clean(event?.hospitalId) === admin.hospitalId)
+    .map((event) => ({
+      eventId: clean(event.eventId), action: clean(event.action), hospitalId: admin.hospitalId,
+      actorStaffId: clean(event.actorStaffId), targetStaffId: clean(event.targetStaffId) || null,
+      createdAt: clean(event.createdAt),
+    }));
+}

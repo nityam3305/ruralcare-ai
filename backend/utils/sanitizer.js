@@ -11,7 +11,9 @@ function cleanStringArray(value) {
 
   return value
     .map(cleanString)
-    .filter(Boolean);
+    .filter(Boolean)
+    .map((item) => item.slice(0, 500))
+    .slice(0, 8);
 }
 
 function normalize(value) {
@@ -185,6 +187,13 @@ export function sanitizeClinicalReasoning({
     "likely diagnosis",
     "possible diagnosis",
     "underlying disease",
+  ];
+  const historicalForbiddenClaims = [
+    ...forbiddenClaims,
+    "take medicine",
+    "take medication",
+    "prescribe",
+    "recommended treatment",
   ];
 
   if (
@@ -381,6 +390,12 @@ export function sanitizeClinicalReasoning({
 
     suggestedQuestions,
 
+    historicalContext: removeUnsupportedStatements(reasoning?.historicalContext, historicalForbiddenClaims),
+
+    relevantChangesFromPriorAssessments: removeUnsupportedStatements(reasoning?.relevantChangesFromPriorAssessments, historicalForbiddenClaims),
+
+    clinicianAttentionPoints: removeUnsupportedStatements(reasoning?.clinicianAttentionPoints, historicalForbiddenClaims),
+
     metadata: {
       patientName:
         cleanString(
@@ -399,8 +414,12 @@ export function sanitizeClinicalReasoning({
 }
 
 export function createFallbackReasoning(
-  triageResult
+  triageResult,
+  patientHistory = null
 ) {
+  const priorCount = Array.isArray(patientHistory?.completedAssessments)
+    ? Math.min(5, patientHistory.completedAssessments.length)
+    : 0;
   return {
     summary:
       "Local AI clinical reasoning is currently unavailable. The deterministic triage result remains active for professional review.",
@@ -420,6 +439,16 @@ export function createFallbackReasoning(
       "Have the symptoms changed or worsened?",
       "Have the patient's vital signs been rechecked?",
     ],
+
+    historicalContext: priorCount > 0
+      ? [`${priorCount} prior completed assessment${priorCount === 1 ? "" : "s"} are available for clinician review.`]
+      : [],
+
+    relevantChangesFromPriorAssessments: [],
+
+    clinicianAttentionPoints: priorCount > 0
+      ? ["Review the structured prior assessments separately from the current findings."]
+      : [],
 
     metadata: {
       sanitized: false,

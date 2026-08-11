@@ -23,10 +23,9 @@ function stringify(obj) {
 }
 
 export function buildClinicalPrompt({
-  patient,
-  vitals,
-  symptoms,
-  triage,
+  currentAssessment,
+  patientHistory = [],
+  historyComparison = {},
 }) {
   return `
 You are assisting a rural nurse.
@@ -35,40 +34,25 @@ You are NOT acting as a doctor.
 
 You are NOT diagnosing disease.
 
-You are NOT performing medical reasoning.
-
-Your ONLY responsibility is summarizing structured information already collected.
+You provide concise, non-diagnostic clinical documentation support using only structured information already collected.
 
 =========================
-PATIENT
+CURRENT ASSESSMENT
 =========================
 
-${stringify(patient)}
+${stringify(currentAssessment)}
 
 =========================
-VITALS
+PAST COMPLETED ASSESSMENTS
 =========================
 
-${stringify(vitals)}
+${stringify(patientHistory)}
 
 =========================
-CONFIRMED SYMPTOMS
+DETERMINISTIC HISTORY COMPARISON
 =========================
 
-${stringify(symptoms)}
-
-=========================
-DETERMINISTIC TRIAGE
-=========================
-
-Priority:
-${triage.priority}
-
-Reasons:
-${stringify(triage.reasons)}
-
-Triggered Rules:
-${stringify(triage.triggeredRules)}
+${stringify(historyComparison)}
 
 =========================
 IMPORTANT RULES
@@ -106,7 +90,21 @@ Never recommend medications.
 
 Never recommend treatment.
 
+Never recommend medication or prescribe anything.
+
+Never predict a disease or imply unsupported causation.
+
+Never replace a clinician.
+
 Never change priority.
+
+Never contradict deterministic safety rules.
+
+Clearly distinguish CURRENT findings from PAST findings.
+
+Historical findings cannot determine current urgency or priority.
+
+Flag uncertainty when evidence is incomplete.
 
 Never say the patient has an infection.
 
@@ -146,6 +144,12 @@ RETURN JSON ONLY
     "..."
   ],
 
+  "historicalContext": ["..."],
+
+  "relevantChangesFromPriorAssessments": ["..."],
+
+  "clinicianAttentionPoints": ["..."],
+
   "suggestedQuestions": [
     "...",
     "...",
@@ -159,6 +163,9 @@ recorded facts.
 
 Key findings:
 Only recorded findings.
+
+Historical context and changes:
+Only facts supported by PAST COMPLETED ASSESSMENTS or DETERMINISTIC HISTORY COMPARISON.
 
 Questions:
 Only useful follow-up questions.

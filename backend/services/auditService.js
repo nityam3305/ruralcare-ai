@@ -1,5 +1,6 @@
 import fs from "fs/promises";
 import path from "path";
+import crypto from "crypto";
 import { fileURLToPath } from "url";
 
 const currentFile = fileURLToPath(import.meta.url);
@@ -582,6 +583,153 @@ export async function getAssessmentStatistics({ hospitalId } = {}) {
   };
 }
 
+function stableValue(value) {
+  if (Array.isArray(value)) return value.map(stableValue);
+  if (value && typeof value === "object") {
+    return Object.fromEntries(Object.keys(value).sort().filter((key) => !["idempotencyKey", "hospitalId", "createdByStaffId"].includes(key))
+      .map((key) => [key, stableValue(value[key])]));
+  }
+  return value;
+}
+
+export function createAssessmentFingerprint(payload) {
+  return crypto.createHash("sha256").update(JSON.stringify(stableValue(payload || {}))).digest("hex");
+}
+
+export function validIdempotencyKey(value) {
+  return /^[A-Za-z0-9][A-Za-z0-9._:-]{7,127}$/.test(cleanId(value));
+}
+
+export async function getIdempotentAssessment({ key, fingerprint, hospitalId, staffId } = {}) {
+  if (!validIdempotencyKey(key)) return { status: "none", assessment: null };
+  const scopedHospitalId = requireHospitalId(hospitalId);
+  const records = await readDatabase();
+  const match = records.find((record) => assessmentBelongsToHospital(record, scopedHospitalId) && record?.idempotency?.key === key);
+  if (!match) return { status: "none", assessment: null };
+  const compatible = match.idempotency.fingerprint === fingerprint && cleanId(match.idempotency.staffId) === cleanId(staffId);
+  return { status: compatible ? "match" : "conflict", assessment: compatible ? match : null };
+}
+
+export async function saveIdempotentAssessment(assessment, { key, fingerprint, hospitalId, staffId } = {}) {
+  if (!validIdempotencyKey(key)) return { assessment: await saveAssessment(assessment), replay: false };
+  const scopedHospitalId = requireHospitalId(hospitalId);
+  return queueMutation(async () => {
+    const records = await readDatabase();
+    const existing = records.find((record) => assessmentBelongsToHospital(record, scopedHospitalId) && record?.idempotency?.key === key);
+    if (existing) {
+      if (existing.idempotency.fingerprint !== fingerprint || cleanId(existing.idempotency.staffId) !== cleanId(staffId)) {
+        const error = new Error("Idempotency key was already used for a different assessment submission.");
+        error.code = "IDEMPOTENCY_CONFLICT";
+        throw error;
+      }
+      return { assessment: existing, replay: true };
+    }
+    const record = { ...assessment, idempotency: { key, fingerprint, staffId: cleanId(staffId), createdAt: new Date().toISOString() } };
+    records.push(record);
+    await atomicWrite(records);
+    return { assessment: record, replay: false };
+  });
+}
+
+const PATIENT_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{5,63}$/;
+
+function recordPatientId(record) {
+  return cleanId(record?.patient?.patientId || record?.patientId);
+}
+
+function cleanPhone(value) {
+  return String(value ?? "").trim().slice(0, 30);
+}
+
+function patientSnapshot(record) {
+  return {
+    patientId: recordPatientId(record),
+    patientName: cleanId(record?.patient?.patientName),
+    age: record?.patient?.age ?? null,
+    gender: cleanId(record?.patient?.gender),
+    language: cleanId(record?.patient?.language),
+    phone: cleanPhone(record?.patient?.phone),
+  };
+}
+
+function historySummary(record) {
+  const symptoms = Array.isArray(record?.symptoms)
+    ? record.symptoms.filter((symptom) => symptom?.present === true).map((symptom) => ({
+        id: cleanId(symptom?.id),
+        name: cleanId(symptom?.name),
+        duration: symptom?.duration ?? null,
+        severity: symptom?.severity ?? null,
+      })).filter((symptom) => symptom.id || symptom.name).slice(0, 8)
+    : [];
+  const vitals = record?.vitals && typeof record.vitals === "object"
+    ? Object.fromEntries(Object.entries(record.vitals).filter(([, value]) => value !== null && value !== undefined && value !== ""))
+    : {};
+  return {
+    assessmentId: cleanId(record?.assessmentId),
+    workflowStatus: "completed",
+    completedAt: record?.completedAt || record?.doctorReview?.reviewedAt || null,
+    finalPriority: record?.finalClinicalPriority || record?.doctorReview?.finalPriority || record?.triageResult?.priority || null,
+    symptoms,
+    vitals,
+    doctorReview: {
+      disposition: record?.doctorReview?.disposition || null,
+      summary: String(record?.doctorReview?.notes || record?.doctorReview?.summary || "").trim().slice(0, 240) || null,
+    },
+  };
+}
+
+export function isValidPatientId(value) {
+  return PATIENT_ID_PATTERN.test(cleanId(value));
+}
+
+export async function resolvePatientContext(patient, { hospitalId } = {}) {
+  const scopedHospitalId = requireHospitalId(hospitalId);
+  const requestedId = cleanId(patient?.patientId);
+  const records = await readDatabase();
+  const scopedRecords = records.filter((record) => assessmentBelongsToHospital(record, scopedHospitalId));
+  let patientId = requestedId;
+  if (patientId) {
+    if (!isValidPatientId(patientId) || !scopedRecords.some((record) => recordPatientId(record) === patientId)) {
+      const error = new Error("Patient identity was not found in this hospital.");
+      error.code = "PATIENT_ID_NOT_FOUND";
+      throw error;
+    }
+  } else {
+    patientId = `RCP-${crypto.randomUUID()}`;
+  }
+  const history = scopedRecords
+    .filter(isCompletedAssessment)
+    .filter((record) => recordPatientId(record) === patientId)
+    .sort((first, second) => completionTimestamp(second) - completionTimestamp(first))
+    .slice(0, 20)
+    .map(historySummary);
+  return {
+    patient: { ...patient, patientId, phone: cleanPhone(patient?.phone) },
+    patientHistory: { patientId, completedAssessments: history },
+  };
+}
+
+export async function findReturningPatients({ query, limit = 10, hospitalId } = {}) {
+  const scopedHospitalId = requireHospitalId(hospitalId);
+  const normalizedQuery = normalizeText(query).slice(0, 100);
+  if (normalizedQuery.length < 2) return [];
+  const records = (await readDatabase())
+    .filter((record) => assessmentBelongsToHospital(record, scopedHospitalId))
+    .filter(isCompletedAssessment)
+    .filter((record) => isValidPatientId(recordPatientId(record)));
+  const groups = new Map();
+  for (const record of records.sort((first, second) => completionTimestamp(second) - completionTimestamp(first))) {
+    const snapshot = patientSnapshot(record);
+    const haystack = [snapshot.patientId, snapshot.patientName, snapshot.phone].map(normalizeText);
+    if (!haystack.some((value) => value.includes(normalizedQuery))) continue;
+    if (!groups.has(snapshot.patientId)) groups.set(snapshot.patientId, { patient: snapshot, history: [] });
+    if (groups.get(snapshot.patientId).history.length < 5) {
+      groups.get(snapshot.patientId).history.push(historySummary(record));
+    }
+  }
+  return [...groups.values()].slice(0, Math.min(20, Math.max(1, Math.floor(Number(limit) || 10))));
+}
+
 export async function saveCompletedDoctorReview(assessment) {
   if (!assessment?.assessmentId) throw new Error("Assessment ID is required before persistence.");
   const hospitalId = requireHospitalId(assessment.hospitalId);
@@ -625,4 +773,10 @@ export async function getCompletedAssessments({ limit = 100, search, hospitalId 
     ].some((value) => normalizeText(value).includes(normalizedSearch)))
     .sort((first, second) => completionTimestamp(second) - completionTimestamp(first))
     .slice(0, normalizeLimit(limit));
+}
+
+export async function getHospitalAssessmentAuditRecords({ hospitalId } = {}) {
+  const scopedHospitalId = requireHospitalId(hospitalId);
+  const records = await readDatabase();
+  return records.filter((record) => assessmentBelongsToHospital(record, scopedHospitalId));
 }

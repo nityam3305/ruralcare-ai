@@ -6,9 +6,11 @@ import test from "node:test";
 
 const temporaryDirectory = await fs.mkdtemp(path.join(os.tmpdir(), "ruralcare-auth-http-"));
 const assessmentFile = path.join(temporaryDirectory, "assessments.json");
+const identityFile = path.join(temporaryDirectory, "identity.json");
+const careOrderFile = path.join(temporaryDirectory, "care-orders.json");
 const originalRecord = {
   assessmentId: "assessment-a", hospitalId: "hospital-a", createdByStaffId: "nurse-a",
-  patient: { patientName: "Test Patient", age: 30, gender: "female", language: "Gujarati" },
+  patient: { patientId: "RCP-patient-a", patientName: "Test Patient", age: 30, gender: "female", language: "Gujarati", phone: "+91 90000 00000" },
   vitals: { temperature: 37, heartRate: 80, systolic: 120, diastolic: 80, oxygen: 98, respiratoryRate: 18 },
   symptoms: [{ id: "fever", name: "fever", present: true, confidence: "reported", evidence: { originalText: "fixture evidence", source: "test" }, assertionHistory: [{ originalText: "fixture evidence", source: "test" }] }],
   conversation: [{ role: "patient", originalText: "fixture conversation" }],
@@ -24,6 +26,8 @@ await fs.writeFile(assessmentFile, JSON.stringify([
 
 process.env.RURALCARE_DISABLE_SERVER_LISTEN = "true";
 process.env.RURALCARE_ASSESSMENT_DATA_FILE = assessmentFile;
+process.env.RURALCARE_IDENTITY_DATA_FILE = identityFile;
+process.env.RURALCARE_CARE_ORDER_DATA_FILE = careOrderFile;
 process.env.RURALCARE_LEGACY_ASSESSMENT_HOSPITAL_ID = "hospital-a";
 process.env.GROQ_API_KEY = "";
 process.env.OLLAMA_URL = "http://127.0.0.1:1";
@@ -31,9 +35,12 @@ const TEST_PASSWORD = ["test", "password"].join("-");
 process.env.RURALCARE_AUTH_SECRET = "x".repeat(32);
 process.env.RURALCARE_AUTH_USERS_JSON = JSON.stringify([
   { username: "nurse-a", displayName: "Nurse A", role: "nurse", hospitalId: "hospital-a", staffId: "nurse-a", password: TEST_PASSWORD },
+  { username: "nurse-a2", displayName: "Nurse A2", role: "nurse", hospitalId: "hospital-a", staffId: "nurse-a2", password: TEST_PASSWORD },
   { username: "doctor-a", displayName: "Doctor A", role: "doctor", hospitalId: "hospital-a", staffId: "doctor-a", password: TEST_PASSWORD },
   { username: "admin-a", displayName: "Admin A", role: "hospital_admin", hospitalId: "hospital-a", staffId: "admin-a", password: TEST_PASSWORD },
   { username: "doctor-b", displayName: "Doctor B", role: "doctor", hospitalId: "hospital-b", staffId: "doctor-b", password: TEST_PASSWORD },
+  { username: "nurse-b", displayName: "Nurse B", role: "nurse", hospitalId: "hospital-b", staffId: "nurse-b", password: TEST_PASSWORD },
+  { username: "admin-b", displayName: "Admin B", role: "hospital-admin", hospitalId: "hospital-b", staffId: "admin-b", password: TEST_PASSWORD },
 ]);
 const { app } = await import("./server.js");
 const { issueAccessToken } = await import("./services/authService.js");
@@ -61,7 +68,7 @@ test.before(async () => {
   server = app.listen(0);
   await new Promise((resolve) => server.once("listening", resolve));
   baseUrl = `http://127.0.0.1:${server.address().port}`;
-  for (const identity of ["nurse-a", "doctor-a", "admin-a", "doctor-b"]) tokens[identity] = await login(identity);
+  for (const identity of ["nurse-a", "nurse-a2", "doctor-a", "admin-a", "doctor-b", "nurse-b", "admin-b"]) tokens[identity] = await login(identity);
 });
 
 test.after(async () => {
@@ -85,11 +92,63 @@ test("invalid usernames and passwords return the same generic login response", a
   assert.equal((await missingUser.json()).error, (await wrongPassword.json()).error);
 });
 
+test("transcription route is authenticated, nurse-only, bounded, and returns only normalized text metadata", async () => {
+  const headers = { Authorization: `Bearer ${tokens["nurse-a"]}`, "Content-Type": "audio/webm", "X-Patient-Language": "Gujarati", "X-Audio-Duration-Seconds": "2" };
+  app.locals.speechTranscriber = async ({ audio, mimeType, languageHint }) => {
+    assert.equal(Buffer.isBuffer(audio), true); assert.equal(mimeType, "audio/webm"); assert.equal(languageHint, "Gujarati");
+    return { transcript: "મને તાવ છે", language: "gu", confidence: null, provider: "mock", translatedText: null, warnings: [] };
+  };
+  try {
+    assert.equal((await fetch(`${baseUrl}/api/transcription`, { method: "POST", headers: { "Content-Type": "audio/webm" }, body: Buffer.from("audio") })).status, 401);
+    assert.equal((await fetch(`${baseUrl}/api/transcription`, { method: "POST", headers: { ...headers, Authorization: `Bearer ${tokens["doctor-a"]}` }, body: Buffer.from("audio") })).status, 403);
+    const response = await fetch(`${baseUrl}/api/transcription`, { method: "POST", headers, body: Buffer.from("audio") });
+    assert.equal(response.status, 200);
+    const data = await response.json();
+    assert.deepEqual(data, { success: true, transcript: "મને તાવ છે", language: "gu", confidence: null, provider: "mock", translatedText: null, warnings: [] });
+    assert.equal(JSON.stringify(data).includes("audio"), false);
+    assert.equal((await fetch(`${baseUrl}/api/transcription`, { method: "POST", headers: { ...headers, "Content-Type": "video/mp4" }, body: Buffer.from("audio") })).status, 415);
+    assert.equal((await fetch(`${baseUrl}/api/transcription`, { method: "POST", headers: { ...headers, "X-Audio-Duration-Seconds": "45" }, body: Buffer.from("audio") })).status, 400);
+  } finally { delete app.locals.speechTranscriber; }
+});
+
+test("initial complaint extraction is nurse-only, provisional, multilingual and non-persistent", async () => {
+  const before = JSON.parse(await fs.readFile(assessmentFile, "utf8")).length;
+  const response = await request("/api/conversation/initial-context", { token: tokens["nurse-a"], method: "POST", body: { originalText: "mane fever che bau time thi", language: "Gujarati" } });
+  assert.equal(response.status, 200);
+  const data = await response.json();
+  assert.equal(data.context.originalText, "mane fever che bau time thi");
+  const fever = data.context.findings.find((finding) => finding.id === "fever");
+  assert.ok(fever); assert.equal(fever.verified, false); assert.equal(fever.duration, null); assert.equal(fever.source, "initial-complaint");
+  assert.equal((await request("/api/conversation/initial-context", { token: tokens["doctor-a"], method: "POST", body: { originalText: "fever", language: "English" } })).status, 403);
+  assert.equal(JSON.parse(await fs.readFile(assessmentFile, "utf8")).length, before);
+});
+
+test("doctor orders and nurse tasks are hospital scoped, explicit, atomic and role safe", async () => {
+  const medicationInput = { assessmentId: "assessment-a", orderType: "medication", title: "Doctor-entered medication order", instructions: "Administer only as written by the doctor.", medicationName: "Explicit medicine", dose: "5 mg", route: "oral", schedule: { kind: "scheduled", dueAt: new Date(Date.now() + 3600000).toISOString() }, priority: "routine", idempotencyKey: "order-test-12345678" };
+  assert.equal((await request("/api/care-orders", { token: tokens["nurse-a"], method: "POST", body: medicationInput })).status, 403);
+  assert.equal((await request("/api/care-orders", { token: tokens["doctor-b"], method: "POST", body: medicationInput })).status, 404);
+  const createdResponse = await request("/api/care-orders", { token: tokens["doctor-a"], method: "POST", body: medicationInput });
+  assert.equal(createdResponse.status, 201); const created = (await createdResponse.json()).order;
+  assert.equal(created.dose, "5 mg"); assert.equal(created.route, "oral"); assert.equal(created.hospitalId, "hospital-a");
+  const replay = await request("/api/care-orders", { token: tokens["doctor-a"], method: "POST", body: medicationInput }); assert.equal((await replay.json()).replay, true);
+  assert.equal((await request(`/api/care-orders/${created.id}/status`, { token: tokens["doctor-a"], method: "POST", body: { action: "completed", dose: "changed" } })).status, 403);
+  const completed = await request(`/api/care-orders/${created.id}/status`, { token: tokens["nurse-a"], method: "POST", body: { action: "completed", dose: "changed", note: "Given as ordered" } });
+  assert.equal(completed.status, 200); const completedOrder = (await completed.json()).order;
+  assert.equal(completedOrder.dose, "5 mg"); assert.equal(completedOrder.execution.recordedBy.userId, "nurse-a");
+  assert.equal((await (await request(`/api/care-orders/${created.id}/status`, { token: tokens["nurse-a"], method: "POST", body: { action: "completed" } })).json()).replay, true);
+  const blood = (await (await request("/api/care-orders", { token: tokens["doctor-a"], method: "POST", body: { assessmentId: "assessment-a", orderType: "blood-product", title: "Explicit blood product task", instructions: "Follow the written doctor order and local verification process.", schedule: { kind: "as-directed" }, priority: "time-sensitive" } })).json()).order;
+  assert.equal(blood.requiresDoubleCheck, true);
+  assert.equal((await request(`/api/care-orders/${blood.id}/status`, { token: tokens["nurse-a"], method: "POST", body: { action: "completed" } })).status, 400);
+  assert.equal((await request(`/api/care-orders/${blood.id}/status`, { token: tokens["nurse-a"], method: "POST", body: { action: "completed", doubleCheckAcknowledged: true } })).status, 200);
+  assert.equal((await request("/api/care-orders", { token: tokens["admin-a"] })).status, 200);
+  assert.equal((await request("/api/care-orders", { token: tokens["admin-a"], method: "POST", body: medicationInput })).status, 403);
+});
+
 test("login and me expose only the safe public identity projection for every role", async () => {
   for (const [username, displayName, role] of [
     ["nurse-a", "Nurse A", "nurse"],
     ["doctor-a", "Doctor A", "doctor"],
-    ["admin-a", "Admin A", "hospital_admin"],
+    ["admin-a", "Admin A", "hospital-admin"],
   ]) {
     const loginResponse = await request("/api/auth/login", { method: "POST", body: { username, password: TEST_PASSWORD, displayName: "Self Claimed Name" } });
     assert.equal(loginResponse.status, 200);
@@ -121,22 +180,62 @@ test("role matrix permits reads and explicitly denies cross-role clinical mutati
   }
 });
 
+test("hospital administrators manage only same-hospital doctor and nurse accounts", async () => {
+  assert.equal((await request("/api/hospital-admin/staff", { token: tokens["doctor-a"] })).status, 403);
+  assert.equal((await request("/api/hospital-admin/staff", { token: tokens["nurse-a"] })).status, 403);
+  const createdResponse = await request("/api/hospital-admin/staff", { token: tokens["admin-a"], method: "POST", body: {
+    username: "new-doctor", displayName: "New Doctor", role: "doctor", password: "temporary-safe-password",
+  } });
+  assert.equal(createdResponse.status, 201);
+  const created = (await createdResponse.json()).staff;
+  assert.deepEqual(Object.keys(created).sort(), ["active", "createdAt", "displayName", "hospitalId", "role", "staffId", "username"]);
+  assert.equal(created.hospitalId, "hospital-a");
+  const storedIdentity = await fs.readFile(identityFile, "utf8");
+  assert.doesNotMatch(storedIdentity, /temporary-safe-password/);
+  assert.match(storedIdentity, /staff_created/);
+  assert.equal((await request(`/api/hospital-admin/staff/${created.staffId}/status`, { token: tokens["admin-b"], method: "PATCH", body: { active: false } })).status, 404);
+
+  const createdLogin = await request("/api/auth/login", { method: "POST", body: { username: "new-doctor", password: "temporary-safe-password" } });
+  assert.equal(createdLogin.status, 200);
+  const createdToken = (await createdLogin.json()).token;
+  assert.equal((await request("/api/completed-assessments", { token: createdToken })).status, 200);
+  const disabled = await request(`/api/hospital-admin/staff/${created.staffId}/status`, { token: tokens["admin-a"], method: "PATCH", body: { active: false } });
+  assert.equal(disabled.status, 200);
+  assert.equal((await request("/api/queue", { token: createdToken })).status, 401);
+  assert.equal((await request("/api/auth/login", { method: "POST", body: { username: "new-doctor", password: "temporary-safe-password" } })).status, 401);
+  assert.equal((await request(`/api/hospital-admin/staff/${created.staffId}/status`, { token: tokens["admin-a"], method: "PATCH", body: { active: true } })).status, 200);
+  assert.equal((await request("/api/auth/login", { method: "POST", body: { username: "new-doctor", password: "temporary-safe-password" } })).status, 200);
+
+  const forbiddenAdmin = await request("/api/hospital-admin/staff", { token: tokens["admin-a"], method: "POST", body: {
+    username: "extra-admin", displayName: "Extra Admin", role: "hospital_admin", password: "temporary-safe-password",
+  } });
+  assert.equal(forbiddenAdmin.status, 400);
+  const profile = await request("/api/hospital-admin/hospital", { token: tokens["admin-a"], method: "PATCH", body: {
+    hospitalName: "Hospital A", location: "District A", contact: "office@example.test",
+  } });
+  assert.equal(profile.status, 200);
+  assert.equal((await profile.json()).hospital.hospitalId, "hospital-a");
+});
+
 test("nurse can create a conversation turn and owned clinical assessment", async () => {
   const conversation = await request("/api/conversation/turn", { token: tokens["nurse-a"], method: "POST", body: { patient: { language: "Gujarati" }, patientMessage: "મને તાવ છે", conversation: [], existingSymptoms: [] } });
   assert.equal(conversation.status, 200);
   const clinical = await request("/api/clinical-reasoning", { token: tokens["nurse-a"], method: "POST", body: {
-    hospitalId: "hospital-b", createdByStaffId: "forged", patient: originalRecord.patient, vitals: originalRecord.vitals, symptoms: originalRecord.symptoms,
+    hospitalId: "hospital-b", createdByStaffId: "forged", patient: { ...originalRecord.patient, patientId: undefined }, vitals: originalRecord.vitals, symptoms: originalRecord.symptoms,
   } });
   assert.equal(clinical.status, 200);
   const result = await clinical.json();
   const persisted = await (await request(`/api/assessments/${result.assessmentId}`, { token: tokens["nurse-a"] })).json();
   assert.equal(persisted.assessment.hospitalId, "hospital-a");
   assert.equal(persisted.assessment.createdByStaffId, "nurse-a");
+  assert.match(persisted.assessment.patient.patientId, /^RCP-[0-9a-f-]{36}$/);
 });
 
 test("critical emergency handoff permits partial nurse submission, skips AI, and enters hospital queue", async () => {
   const response = await request("/api/clinical-reasoning", { token: tokens["nurse-a"], method: "POST", body: {
     emergencyInterruption: true,
+    idempotencyKey: "emergency-handoff-test-12345678",
+    emergencyHandoff: { status: "initiated", priority: "Routine", triggeredAt: "2026-08-11T00:00:00.000Z", initiatedAt: "2026-08-11T00:01:00.000Z", initiatedBy: { userId: "forged", role: "doctor" }, reasonCodes: ["FORGED_RULE"], destinationType: "doctor", notes: "Contact designated doctor" },
     patient: originalRecord.patient,
     vitals: { oxygen: 89 },
     symptoms: [],
@@ -161,9 +260,25 @@ test("critical emergency handoff permits partial nurse submission, skips AI, and
   assert.match(result.summary, /Immediate assessment by a qualified healthcare professional/);
   assert.equal(result.hospitalId, "hospital-a");
   assert.equal(result.createdByStaffId, "nurse-a");
+  assert.equal(result.emergencyHandoff.status, "initiated");
+  assert.equal(result.emergencyHandoff.initiatedBy.userId, "nurse-a");
+  assert.equal(result.emergencyHandoff.initiatedBy.role, "nurse");
+  assert.deepEqual(result.emergencyHandoff.reasonCodes, ["CRITICAL_LOW_OXYGEN"]);
+  assert.equal(result.emergencyHandoff.persistenceStatus, "server_saved");
+  assert.equal(Object.hasOwn(result.emergencyHandoff, "priority"), false);
   assert.deepEqual(result.conversation, [{ role: "patient", originalText: "preserved conversation" }]);
   const queue = await (await request("/api/queue?includeCompleted=true", { token: tokens["doctor-a"] })).json();
   assert.equal(queue.queue.some((assessment) => assessment.assessmentId === result.assessmentId), true);
+  const detail = await (await request(`/api/assessments/${result.assessmentId}`, { token: tokens["doctor-a"] })).json();
+  assert.equal(detail.assessment.emergencyHandoff.notes, "Contact designated doctor");
+  assert.equal((await request(`/api/assessments/${result.assessmentId}`, { token: tokens["doctor-b"] })).status, 404);
+  const replay = await request("/api/clinical-reasoning", { token: tokens["nurse-a"], method: "POST", body: {
+    emergencyInterruption: true, idempotencyKey: "emergency-handoff-test-12345678", emergencyHandoff: { status: "initiated", priority: "Routine", triggeredAt: "2026-08-11T00:00:00.000Z", initiatedAt: "2026-08-11T00:01:00.000Z", initiatedBy: { userId: "forged", role: "doctor" }, reasonCodes: ["FORGED_RULE"], destinationType: "doctor", notes: "Contact designated doctor" },
+    patient: originalRecord.patient, vitals: { oxygen: 89 }, symptoms: [], conversation: [{ role: "patient", originalText: "preserved conversation" }], unmappedFindings: [{ originalText: "review item", reviewOnly: true }], hospitalId: "hospital-b", createdByStaffId: "forged",
+  } });
+  assert.equal(replay.status, 200); assert.equal((await replay.json()).idempotencyReplay, true);
+  const auditLog = await (await request(`/api/hospital-admin/audit-log?assessmentId=${encodeURIComponent(result.assessmentId)}`, { token: tokens["admin-a"] })).json();
+  assert.equal(auditLog.events.filter((event) => event.eventType === "emergency_handoff_initiated").length, 1);
   assert.equal((await request("/api/clinical-reasoning", { token: tokens["doctor-a"], method: "POST", body: { emergencyInterruption: true } })).status, 403);
   assert.equal((await request("/api/clinical-reasoning", { token: tokens["admin-a"], method: "POST", body: { emergencyInterruption: true } })).status, 403);
 });
@@ -265,6 +380,47 @@ test("completed history is doctor/admin read-only, hospital scoped, compact, and
   assert.equal(after.assessment.finalClinicalPriority, before.assessment.finalClinicalPriority);
 });
 
+test("returning-patient lookup and clinical history are completed-only and hospital scoped", async () => {
+  for (const identity of ["nurse-a", "doctor-a", "admin-a"]) {
+    const response = await request("/api/patients/lookup?query=Test&limit=50", { token: tokens[identity] });
+    assert.equal(response.status, 200);
+    const body = await response.json();
+    assert.equal(body.patients.length, 1);
+    assert.equal(body.patients[0].patient.patientId, "RCP-patient-a");
+    assert.equal(body.patients[0].history.every((item) => item.assessmentId === "assessment-a"), true);
+    assert.equal(body.patients[0].history[0].doctorReview.disposition, "Home Care");
+  }
+  const otherHospital = await (await request("/api/patients/lookup?query=Test", { token: tokens["doctor-b"] })).json();
+  assert.deepEqual(otherHospital.patients, []);
+  const shortQuery = await (await request("/api/patients/lookup?query=T", { token: tokens["nurse-a"] })).json();
+  assert.deepEqual(shortQuery.patients, []);
+
+  const emergency = await request("/api/clinical-reasoning", { token: tokens["nurse-a"], method: "POST", body: {
+    emergencyInterruption: true,
+    patient: { ...originalRecord.patient, patientName: "Current Snapshot Name" },
+    vitals: { oxygen: 89 },
+    symptoms: [],
+  } });
+  assert.equal(emergency.status, 200);
+  const assessment = await emergency.json();
+  assert.equal(assessment.patient.patientId, "RCP-patient-a");
+  assert.equal(assessment.patient.patientName, "Current Snapshot Name");
+  assert.equal(assessment.patientHistory.patientId, "RCP-patient-a");
+  assert.equal(assessment.patientHistory.completedAssessments.some((item) => item.assessmentId === "assessment-a"), true);
+  assert.equal(assessment.patientHistory.completedAssessments.every((item) => item.workflowStatus === "completed"), true);
+  assert.equal(assessment.triageResult.priority, "Critical");
+  assert.equal(assessment.reasoningHistoryMetadata.included, true);
+  assert.equal(assessment.reasoningHistoryMetadata.maximumAssessmentsSent, 5);
+  assert.equal(assessment.historicalContext.length > 0, true);
+
+  const forged = await request("/api/clinical-reasoning", { token: tokens["nurse-a"], method: "POST", body: {
+    emergencyInterruption: true,
+    patient: { ...originalRecord.patient, patientId: "RCP-patient-b" },
+    vitals: { oxygen: 89 }, symptoms: [],
+  } });
+  assert.equal(forged.status, 400);
+});
+
 test("hospital boundaries cover queue, list, detail, explanation and review", async () => {
   const queue = await (await request("/api/queue?includeCompleted=true", { token: tokens["doctor-b"] })).json();
   assert.ok(queue.queue.every((record) => record.assessmentId === "assessment-b"));
@@ -278,4 +434,51 @@ test("hospital boundaries cover queue, list, detail, explanation and review", as
 test("legacy records are visible only to the configured hospital", async () => {
   assert.equal((await request("/api/assessments/legacy", { token: tokens["nurse-a"] })).status, 200);
   assert.equal((await request("/api/assessments/legacy", { token: tokens["doctor-b"] })).status, 404);
+});
+
+test("clinical submissions are hospital-scoped and idempotent without changing deterministic triage", async () => {
+  const idempotencyKey = "draft-idempotency-12345678";
+  const body = { idempotencyKey, emergencyInterruption: true, patient: originalRecord.patient, vitals: { oxygen: 89 }, symptoms: [] };
+  const firstResponse = await request("/api/clinical-reasoning", { token: tokens["nurse-a"], method: "POST", body });
+  assert.equal(firstResponse.status, 200);
+  const first = await firstResponse.json();
+  assert.equal(first.triageResult.priority, "Critical");
+  const replayResponse = await request("/api/clinical-reasoning", { token: tokens["nurse-a"], method: "POST", body });
+  assert.equal(replayResponse.status, 200);
+  const replay = await replayResponse.json();
+  assert.equal(replay.assessmentId, first.assessmentId);
+  assert.equal(replay.idempotencyReplay, true);
+  const list = await (await request(`/api/assessments?search=${encodeURIComponent(first.assessmentId)}`, { token: tokens["nurse-a"] })).json();
+  assert.equal(list.assessments.filter((item) => item.assessmentId === first.assessmentId).length, 1);
+
+  const conflict = await request("/api/clinical-reasoning", { token: tokens["nurse-a"], method: "POST", body: { ...body, vitals: { oxygen: 88 } } });
+  assert.equal(conflict.status, 409);
+  assert.equal((await request("/api/clinical-reasoning", { token: tokens["nurse-a2"], method: "POST", body })).status, 409);
+  const otherHospital = await request("/api/clinical-reasoning", { token: tokens["nurse-b"], method: "POST", body });
+  assert.equal(otherHospital.status, 200);
+  assert.notEqual((await otherHospital.json()).assessmentId, first.assessmentId);
+});
+
+test("admin audit log is read-only, hospital scoped, filtered, bounded and safely projected", async () => {
+  assert.equal((await request("/api/hospital-admin/audit-log", { token: tokens["doctor-a"] })).status, 403);
+  assert.equal((await request("/api/hospital-admin/audit-log", { token: tokens["nurse-a"] })).status, 403);
+  const response = await request("/api/hospital-admin/audit-log?limit=9999", { token: tokens["admin-a"] });
+  assert.equal(response.status, 200);
+  const body = await response.json();
+  assert.equal(body.pagination.limit, 200);
+  assert.equal(body.events.length > 0, true);
+  assert.equal(body.events.every((event, index, events) => index === 0 || events[index - 1].timestamp >= event.timestamp), true);
+  assert.equal(body.events.some((event) => event.eventType === "staff_created"), true);
+  assert.equal(body.events.some((event) => event.eventType === "doctor_review_submitted"), true);
+  assert.equal(body.events.some((event) => event.eventType === "clinical_reasoning_fallback"), true);
+  assert.doesNotMatch(JSON.stringify(body), /passwordHash|temporary-safe-password|RURALCARE_AUTH|access_token/i);
+
+  const filtered = await (await request("/api/hospital-admin/audit-log?eventType=staff_created&limit=1&offset=0", { token: tokens["admin-a"] })).json();
+  assert.equal(filtered.events.every((event) => event.eventType === "staff_created"), true);
+  assert.equal(filtered.pagination.returned <= 1, true);
+  const literal = await (await request("/api/hospital-admin/audit-log?search=%5Bliteral%5D", { token: tokens["admin-a"] })).json();
+  assert.deepEqual(literal.events, []);
+  const hospitalB = await (await request("/api/hospital-admin/audit-log?search=assessment-a", { token: tokens["admin-b"] })).json();
+  assert.deepEqual(hospitalB.events, []);
+  assert.equal((await request("/api/hospital-admin/audit-log", { token: tokens["admin-a"], method: "DELETE" })).status, 404);
 });

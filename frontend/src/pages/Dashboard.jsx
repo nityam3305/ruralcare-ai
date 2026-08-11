@@ -22,15 +22,17 @@ import {
   LogOut,
   Plus,
   RefreshCw,
+  ScrollText,
   Stethoscope,
   Thermometer,
+  UserCog,
   Users,
 } from "lucide-react";
 
 import { useNavigate } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
 import { apiRequest } from "../services/apiClient";
-import { canViewCompletedAssessments, roleDisplayName, staffDisplayName } from "../services/accessPolicy.js";
+import { canManageStaff, canViewAdminAuditLog, canViewCompletedAssessments, roleDisplayName, staffDisplayName } from "../services/accessPolicy.js";
 
 const PRIORITY_ORDER = {
   Critical: 4,
@@ -693,6 +695,23 @@ function Dashboard() {
               <ClipboardList className="h-4 w-4" />
               Completed Assessments
             </button>}
+            <button type="button" onClick={() => navigate("/care-tasks")} className="flex items-center justify-center gap-2 rounded-xl border border-emerald-300 bg-emerald-50 px-4 py-2.5 text-sm font-semibold text-emerald-800"><ClipboardList className="h-4 w-4" /> Care Tasks</button>
+
+            {canManageStaff(user?.role) && <button
+              type="button"
+              onClick={() => navigate("/staff-management")}
+              className="flex items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 transition hover:bg-slate-50"
+            >
+              <UserCog className="h-4 w-4" /> Staff Management
+            </button>}
+
+            {canViewAdminAuditLog(user?.role) && <button
+              type="button"
+              onClick={() => navigate("/admin-audit")}
+              className="flex items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 transition hover:bg-slate-50"
+            >
+              <ScrollText className="h-4 w-4" /> Audit & Activity
+            </button>}
 
             <button
               type="button"
@@ -719,7 +738,7 @@ function Dashboard() {
             sorted by deterministic
             clinical priority.
           </p>
-          {user?.role === "hospital_admin" && (
+          {user?.role === "hospital-admin" && (
             <p className="mt-3 rounded-xl border border-blue-200 bg-blue-50 px-4 py-3 text-sm font-medium text-blue-800">
               Read-only hospital administrator view. Clinical assessments and reviews remain restricted to nurses and doctors.
             </p>
@@ -914,7 +933,7 @@ function Dashboard() {
                       patient.queuePosition
                     }
                     patient={patient}
-                    onReview={user?.role === "hospital_admin" ? null : handleReview}
+                    onReview={user?.role === "hospital-admin" ? null : handleReview}
                   />
                 )
               )

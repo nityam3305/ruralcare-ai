@@ -1,6 +1,27 @@
 const PROFESSIONAL_ASSESSMENT_INSTRUCTION =
   "Immediate assessment by a qualified healthcare professional is required. This is not a diagnosis.";
 
+const DESTINATIONS = new Set(["doctor", "emergency_department", "ambulance_transport", "local_escalation"]);
+
+export function createRequiredHandoff({ criticalRules = [], now = () => new Date().toISOString() } = {}) {
+  return {
+    status: "required", triggeredAt: now(), initiatedAt: null, initiatedBy: null,
+    reasonCodes: [...new Set(criticalRules.map((rule) => rule?.id).filter(Boolean))],
+    destinationType: null, notes: null, persistenceStatus: "local_pending",
+  };
+}
+
+export function initiateEmergencyHandoff(handoff, { user, destinationType, notes, now = () => new Date().toISOString() } = {}) {
+  if (handoff?.status === "initiated") return handoff;
+  const destination = DESTINATIONS.has(destinationType) ? destinationType : null;
+  return {
+    ...(handoff || createRequiredHandoff({ now })), status: "initiated", initiatedAt: now(),
+    initiatedBy: { userId: user?.staffId || null, role: user?.role || null }, destinationType: destination,
+    notes: typeof notes === "string" && notes.trim() ? notes.trim().slice(0, 500) : null,
+    persistenceStatus: "local_pending",
+  };
+}
+
 export function createImmediateSafetyProjection(criticalRules = []) {
   const rules = Array.isArray(criticalRules) ? criticalRules.map((rule) => ({ ...rule })) : [];
   return {
@@ -15,7 +36,7 @@ export function createImmediateSafetyProjection(criticalRules = []) {
 
 export function createEmergencyHandoffPayload({
   patient, vitals, symptoms, conversation, unmappedFindings,
-  conversationMetadata, criticalRules,
+  conversationMetadata, criticalRules, emergencyHandoff,
 }) {
   const immediateSafety = createImmediateSafetyProjection(criticalRules);
   return {
@@ -23,6 +44,7 @@ export function createEmergencyHandoffPayload({
     safetyInterrupted: true,
     interruptionReason: "critical_safety_trigger",
     immediateSafety,
+    emergencyHandoff: emergencyHandoff || createRequiredHandoff({ criticalRules }),
     patient,
     vitals: { ...(vitals || {}) },
     symptoms: Array.isArray(symptoms) ? symptoms : [],
@@ -39,6 +61,8 @@ export function createClinicalSubmissionPayload(assessmentData = {}) {
     safetyInterrupted: assessmentData.safetyInterrupted === true,
     interruptionReason: assessmentData.interruptionReason || null,
     immediateSafety: assessmentData.immediateSafety || null,
+    emergencyHandoff: assessmentData.emergencyHandoff || null,
+    initialComplaintContext: assessmentData.initialComplaintContext || null,
     patient: assessmentData.patient || {},
     vitals: { ...(assessmentData.vitals || {}) },
     symptoms: Array.isArray(assessmentData.symptoms) ? assessmentData.symptoms : [],
@@ -46,6 +70,7 @@ export function createClinicalSubmissionPayload(assessmentData = {}) {
     unmappedFindings: Array.isArray(assessmentData.unmappedFindings) ? assessmentData.unmappedFindings : [],
     conversationMetadata: assessmentData.conversationMetadata || null,
     triageResult: assessmentData.triageResult || null,
+    idempotencyKey: assessmentData.idempotencyKey || assessmentData.draftId || null,
   };
 }
 

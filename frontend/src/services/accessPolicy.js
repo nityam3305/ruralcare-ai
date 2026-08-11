@@ -1,4 +1,4 @@
-export const STAFF_ROLES = Object.freeze({ NURSE: "nurse", DOCTOR: "doctor", HOSPITAL_ADMIN: "hospital_admin" });
+export const STAFF_ROLES = Object.freeze({ NURSE: "nurse", DOCTOR: "doctor", HOSPITAL_ADMIN: "hospital-admin" });
 
 export function hasAllowedRole(user, allowedRoles = []) {
   return Boolean(user?.role) && (allowedRoles.length === 0 || allowedRoles.includes(user.role));
@@ -30,4 +30,12 @@ export function roleDisplayName(role) {
 
 export function canViewCompletedAssessments(role) {
   return role === STAFF_ROLES.DOCTOR || role === STAFF_ROLES.HOSPITAL_ADMIN;
+}
+
+export function canManageStaff(role) {
+  return role === STAFF_ROLES.HOSPITAL_ADMIN;
+}
+
+export function canViewAdminAuditLog(role) {
+  return role === STAFF_ROLES.HOSPITAL_ADMIN;
 }

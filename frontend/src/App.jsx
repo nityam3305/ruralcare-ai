@@ -18,6 +18,9 @@ import TriageResult from "./pages/TriageResult";
 import SymptomChat from "./pages/SymptomChat";
 import DoctorReview from "./pages/DoctorReview";
 import CompletedAssessments from "./pages/CompletedAssessments";
+import StaffManagement from "./pages/StaffManagement";
+import AdminAuditLog from "./pages/AdminAuditLog";
+import CareTasks from "./pages/CareTasks";
 
 function App() {
   return (
@@ -89,8 +92,14 @@ function App() {
         <Route path="/doctor-review" element={<DoctorReview />} />
       </Route>
 
-      <Route element={<ProtectedRoute allowedRoles={["doctor", "hospital_admin"]} />}>
+      <Route element={<ProtectedRoute allowedRoles={["doctor", "hospital-admin"]} />}>
         <Route path="/completed-assessments" element={<CompletedAssessments />} />
+      </Route>
+      <Route element={<ProtectedRoute allowedRoles={["nurse", "doctor", "hospital-admin"]} />}><Route path="/care-tasks" element={<CareTasks />} /></Route>
+
+      <Route element={<ProtectedRoute allowedRoles={["hospital-admin"]} />}>
+        <Route path="/staff-management" element={<StaffManagement />} />
+        <Route path="/admin-audit" element={<AdminAuditLog />} />
       </Route>
 
       <Route

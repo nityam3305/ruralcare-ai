@@ -23,6 +23,10 @@ import {
 } from "react-router-dom";
 
 import { apiRequest } from "../services/apiClient";
+import { useAuth } from "../context/AuthContext.jsx";
+import { clearAssessmentDraft } from "../services/assessmentDraft.js";
+import { createSubmissionGate, submitWithBoundedRetry } from "../services/submissionRetry.js";
+import ConnectivityIndicator from "../components/ConnectivityIndicator.jsx";
 import {
   createClinicalSubmissionPayload,
   isConfirmedEmergencyResponse,
@@ -46,6 +50,7 @@ export default function TriageResult({
 }) {
   const location = useLocation();
   const navigate = useNavigate();
+  const { user } = useAuth();
 
   const assessmentData = useMemo(() =>
     assessmentDataProp || location.state?.assessmentData || location.state ||
@@ -66,8 +71,13 @@ export default function TriageResult({
 
   const [error, setError] =
     useState("");
+  const [submissionState, setSubmissionState] = useState("idle");
+  const [confirmedHandoff, setConfirmedHandoff] = useState(isPersistedReview ? assessmentData.emergencyHandoff || null : null);
 
-  const hasFetchedRef = useRef(false);
+  const submissionGateRef = useRef(null);
+  if (submissionGateRef.current === null) {
+    submissionGateRef.current = createSubmissionGate();
+  }
 
   const patient = useMemo(() => assessmentData.patient || {}, [assessmentData]);
 
@@ -98,12 +108,11 @@ export default function TriageResult({
     : [];
 
   useEffect(() => {
-    if (hasFetchedRef.current) {
+    if (!submissionGateRef.current.tryStart()) {
       return;
     }
 
     if (isPersistedReview) {
-      hasFetchedRef.current = true;
       return;
     }
 
@@ -129,8 +138,6 @@ export default function TriageResult({
       return;
     }
 
-    hasFetchedRef.current = true;
-
     async function fetchClinicalSummary() {
       setLoading(true);
       setError("");
@@ -138,9 +145,8 @@ export default function TriageResult({
       try {
         const requestBody = createClinicalSubmissionPayload(assessmentData);
 
-        const response = await apiRequest(
-          "/api/clinical-reasoning",
-          {
+        const response = await submitWithBoundedRetry(() => apiRequest(
+          "/api/clinical-reasoning", {
             method: "POST",
 
             headers: {
@@ -151,8 +157,7 @@ export default function TriageResult({
             body: JSON.stringify(
               requestBody
             ),
-          }
-        );
+          }), { onState: ({ state }) => setSubmissionState(state) });
 
         const data = await response.json();
 
@@ -177,6 +182,9 @@ export default function TriageResult({
           throw new Error("Emergency confirmation response was missing deterministic Critical rule metadata.");
         }
 
+        if (assessmentData.draftId) clearAssessmentDraft(user, assessmentData.draftId);
+        setSubmissionState("completed");
+
         const returnedSummary =
           data.clinicalSummary ||
           data.clinicalReasoning || {
@@ -188,6 +196,10 @@ export default function TriageResult({
 
             suggestedQuestions:
               data.suggestedQuestions,
+
+            historicalContext: data.historicalContext,
+            relevantChangesFromPriorAssessments: data.relevantChangesFromPriorAssessments,
+            clinicianAttentionPoints: data.clinicianAttentionPoints,
 
             source:
               data.provider,
@@ -218,6 +230,10 @@ export default function TriageResult({
             )
               ? returnedSummary.suggestedQuestions
               : [],
+
+          historicalContext: Array.isArray(returnedSummary?.historicalContext) ? returnedSummary.historicalContext : [],
+          relevantChangesFromPriorAssessments: Array.isArray(returnedSummary?.relevantChangesFromPriorAssessments) ? returnedSummary.relevantChangesFromPriorAssessments : [],
+          clinicianAttentionPoints: Array.isArray(returnedSummary?.clinicianAttentionPoints) ? returnedSummary.clinicianAttentionPoints : [],
 
           source:
             returnedSummary?.source ||
@@ -253,6 +269,10 @@ export default function TriageResult({
               data.emergencyInterruption === true,
             immediateSafety:
               data.immediateSafety || assessmentData.immediateSafety,
+            emergencyHandoff:
+              data.emergencyHandoff || assessmentData.emergencyHandoff,
+            initialComplaintContext:
+              data.initialComplaintContext || assessmentData.initialComplaintContext,
             assessmentId:
               data.assessmentId ||
               assessmentData.assessmentId,
@@ -269,7 +289,9 @@ export default function TriageResult({
             data.triageResult
           );
         }
+        setConfirmedHandoff(data.emergencyHandoff || assessmentData.emergencyHandoff || null);
       } catch (requestError) {
+        setSubmissionState("failed");
         console.error(
           "Failed to fetch clinical assessment summary:",
           requestError
@@ -286,7 +308,6 @@ export default function TriageResult({
           });
           return;
         }
-
         setClinicalSummary({
           summary:
             "The clinical summary service is temporarily unavailable. Review the recorded vital signs, symptoms, and deterministic safety triggers directly.",
@@ -326,6 +347,7 @@ export default function TriageResult({
     patient,
     symptoms,
     vitals,
+    user,
   ]);
 
   function getPriorityStyles(priority) {
@@ -475,6 +497,7 @@ export default function TriageResult({
 
   const documentationStatus =
     getDocumentationStatus();
+  const handoff = confirmedHandoff || assessmentData.emergencyHandoff || null;
 
   if (
     !loading &&
@@ -545,6 +568,7 @@ export default function TriageResult({
             </div>
 
             <div className="flex flex-col items-start sm:items-end">
+              <ConnectivityIndicator retryPending={submissionState === "retry-pending"} />
               <span className="mb-1 text-xs font-semibold uppercase tracking-wide text-slate-500">
                 Assigned priority
               </span>
@@ -568,6 +592,21 @@ export default function TriageResult({
             </div>
           </div>
         </header>
+
+        {emergencyRequested && (
+          <section role="status" aria-live="polite" className="rounded-2xl border-2 border-red-500 bg-red-50 p-5 text-red-950 shadow-sm dark:bg-red-950 dark:text-red-50">
+            <div className="flex items-start gap-3"><AlertTriangle className="h-7 w-7 shrink-0" /><div>
+              <h2 className="text-xl font-black">Emergency Handoff Summary</h2>
+              <p className="mt-1 font-semibold">Immediate clinical escalation required. This is not a diagnosis.</p>
+              <p className="mt-2 text-sm"><b>Status:</b> {handoff?.status === "initiated" ? "Handoff marked as initiated" : "Handoff required"}</p>
+              <p className="text-sm"><b>Server:</b> {handoff?.persistenceStatus === "server_saved" ? "Saved to server" : "Not confirmed by server"}</p>
+              <p className="text-sm"><b>Destination:</b> {handoff?.destinationType || "Not recorded"}</p>
+              <p className="text-sm"><b>Triggered:</b> {handoff?.triggeredAt || "Not recorded"}</p>
+              {handoff?.notes && <p className="mt-2 text-sm"><b>Factual handoff note:</b> {handoff.notes}</p>}
+              <p className="mt-3 text-sm font-bold">Contact the designated clinician or emergency pathway now. No external notification is implied by this screen.</p>
+            </div></div>
+          </section>
+        )}
 
         <section
           className={`rounded-2xl border p-5 shadow-sm ${priorityStyles.panel}`}
@@ -865,6 +904,32 @@ export default function TriageResult({
                   </ul>
                 </div>
               </div>
+
+              {(clinicalSummary?.historicalContext?.length > 0 || clinicalSummary?.relevantChangesFromPriorAssessments?.length > 0) && (
+                <div className="grid gap-5 md:grid-cols-2">
+                  <div className="rounded-xl border border-slate-200 p-4">
+                    <h3 className="font-bold text-slate-900">Relevant Patient History</h3>
+                    <ul className="mt-3 space-y-2 text-sm text-slate-700">
+                      {clinicalSummary.historicalContext.map((item, index) => <li key={`${item}-${index}`}>• {item}</li>)}
+                    </ul>
+                  </div>
+                  <div className="rounded-xl border border-slate-200 p-4">
+                    <h3 className="font-bold text-slate-900">Changes Since Previous Assessment</h3>
+                    <ul className="mt-3 space-y-2 text-sm text-slate-700">
+                      {clinicalSummary.relevantChangesFromPriorAssessments.map((item, index) => <li key={`${item}-${index}`}>• {item}</li>)}
+                    </ul>
+                  </div>
+                </div>
+              )}
+
+              {clinicalSummary?.clinicianAttentionPoints?.length > 0 && (
+                <div className="rounded-xl border border-amber-200 bg-amber-50 p-4">
+                  <h3 className="font-bold text-amber-950">Clinician Attention Points</h3>
+                  <ul className="mt-2 space-y-1 text-sm text-amber-900">
+                    {clinicalSummary.clinicianAttentionPoints.map((item, index) => <li key={`${item}-${index}`}>• {item}</li>)}
+                  </ul>
+                </div>
+              )}
             </div>
           )}
         </section>

@@ -8,6 +8,12 @@ import {
   Thermometer,
 } from "lucide-react";
 import { useLocation, useNavigate } from "react-router-dom";
+import { useAuth } from "../context/AuthContext.jsx";
+import { saveAssessmentDraft } from "../services/assessmentDraft.js";
+import ConnectivityIndicator from "../components/ConnectivityIndicator.jsx";
+import { useState } from "react";
+import { confirmComplaintFinding, pendingComplaintFindings, rejectComplaintFinding } from "../services/initialComplaint.js";
+import { mergeStructuredSymptoms } from "../services/symptomState.js";
 
 function readAssessmentDraft() {
   try {
@@ -24,6 +30,7 @@ function readAssessmentDraft() {
 function NurseVerification() {
   const navigate = useNavigate();
   const location = useLocation();
+  const { user } = useAuth();
 
   const assessmentData =
     location.state?.assessmentData ||
@@ -32,19 +39,33 @@ function NurseVerification() {
     {};
 
   const patient = assessmentData.patient || {};
-  const symptoms = assessmentData.symptoms || [];
+  const [symptoms, setSymptoms] = useState(assessmentData.symptoms || []);
+  const [initialComplaintContext, setInitialComplaintContext] = useState(assessmentData.initialComplaintContext || null);
   const unmappedFindings = Array.isArray(assessmentData.unmappedFindings)
     ? assessmentData.unmappedFindings
     : [];
   const vitals = assessmentData.vitals || {};
+  const committedVitals = assessmentData.committedVitals || assessmentData.vitals || {};
 
   const handleContinue = () => {
+    const updatedAssessment = { ...assessmentData, symptoms, initialComplaintContext };
+    if (assessmentData.draftId) saveAssessmentDraft(user, { draftId: assessmentData.draftId, step: "triage-result", assessment: updatedAssessment });
     navigate("/triage-result", {
       state: {
-        assessmentData,
+        assessmentData: updatedAssessment,
       },
     });
   };
+
+  function confirmInitialFinding(symptomId) {
+    const result = confirmComplaintFinding(initialComplaintContext, symptomId);
+    setInitialComplaintContext(result.context);
+    if (result.symptom) setSymptoms((current) => mergeStructuredSymptoms(current, [result.symptom], initialComplaintContext.originalText));
+  }
+
+  function rejectInitialFinding(symptomId) {
+    setInitialComplaintContext((current) => rejectComplaintFinding(current, symptomId));
+  }
 
   return (
     <div className="min-h-screen bg-slate-50">
@@ -64,6 +85,7 @@ function NurseVerification() {
           <div className="rounded-full bg-purple-50 px-4 py-2 text-sm font-semibold text-purple-700">
             Step 4 of 5
           </div>
+          <ConnectivityIndicator />
         </div>
       </header>
 
@@ -315,6 +337,19 @@ function NurseVerification() {
               </p>
             </div>
           )}
+
+          {pendingComplaintFindings(initialComplaintContext).length > 0 && (
+            <div className="mt-5 rounded-2xl border border-blue-200 bg-blue-50 p-5">
+              <p className="font-bold text-blue-950">Initial complaint findings awaiting verification</p>
+              <p className="mt-1 text-xs text-blue-800">These provisional findings are excluded from triage until confirmed.</p>
+              <div className="mt-3 space-y-2">{pendingComplaintFindings(initialComplaintContext).map((finding) => (
+                <div key={finding.id} className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-white p-3 text-sm">
+                  <span><b>{finding.name || finding.id}</b>{finding.duration ? ` · ${finding.duration}` : " · duration unspecified"}</span>
+                  <span className="flex gap-2"><button type="button" onClick={() => confirmInitialFinding(finding.id)} className="rounded-lg bg-blue-700 px-3 py-1.5 font-semibold text-white">Confirm</button><button type="button" onClick={() => rejectInitialFinding(finding.id)} className="rounded-lg border border-slate-300 px-3 py-1.5 font-semibold">Reject</button></span>
+                </div>
+              ))}</div>
+            </div>
+          )}
         </div>
 
         {unmappedFindings.length > 0 && (
@@ -374,7 +409,9 @@ function NurseVerification() {
                 state: {
                   patient,
                   vitals,
+                  committedVitals,
                   symptoms,
+                  initialComplaintContext,
                 },
               })
             }

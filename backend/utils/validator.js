@@ -126,6 +126,16 @@ function validatePatient(patient, errors) {
       "Patient notes must not exceed 1000 characters."
     );
   }
+
+  const patientId = normalizeString(patient.patientId);
+  if (patientId && !/^[A-Za-z0-9][A-Za-z0-9_-]{5,63}$/.test(patientId)) {
+    errors.push("Patient ID is invalid.");
+  }
+
+  const phone = normalizeString(patient.phone);
+  if (phone.length > 30 || (phone && !/^[0-9+() .-]{5,30}$/.test(phone))) {
+    errors.push("Patient phone is invalid.");
+  }
 }
 
 function validateVitals(vitals, errors) {
@@ -199,6 +209,7 @@ function validateRecordedVitals(vitals, errors) {
   if (!isEmpty(vitals.systolic) && !isEmpty(vitals.diastolic) && Number(vitals.systolic) <= Number(vitals.diastolic)) {
     errors.push("Systolic blood pressure must be greater than diastolic blood pressure.");
   }
+
 }
 
 function validateSymptoms(symptoms, errors) {

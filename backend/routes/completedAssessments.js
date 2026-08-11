@@ -19,6 +19,7 @@ function compactSummary(record) {
     reviewedAt: record?.doctorReview?.reviewedAt || null,
     completedAt: record?.completedAt || record?.doctorReview?.reviewedAt || null,
     emergencyInterruption: record?.emergencyInterruption === true,
+    emergencyHandoffStatus: record?.emergencyHandoff?.status || null,
     workflowStatus: "completed",
   };
 }

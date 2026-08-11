@@ -17,7 +17,16 @@ function collectText(response) {
     response.summary || "",
     ...(response.keyFindings || []),
     ...(response.suggestedQuestions || []),
+    ...(response.historicalContext || []),
+    ...(response.relevantChangesFromPriorAssessments || []),
+    ...(response.clinicianAttentionPoints || []),
   ]
+    .join(" ")
+    .toLowerCase();
+}
+
+function collectCurrentText(response) {
+  return [response.summary || "", ...(response.keyFindings || []), ...(response.suggestedQuestions || [])]
     .join(" ")
     .toLowerCase();
 }
@@ -28,7 +37,17 @@ export function validateClinicalResponse(
 ) {
   const errors = [];
 
+  if (!response || typeof response !== "object" || Array.isArray(response)) {
+    return { valid: false, errors: ["Clinical reasoning response must be an object."] };
+  }
+  if (typeof response.summary !== "string" || !response.summary.trim()) errors.push("Clinical reasoning summary is required.");
+  for (const field of ["keyFindings", "suggestedQuestions", "historicalContext", "relevantChangesFromPriorAssessments", "clinicianAttentionPoints"]) {
+    if (!Array.isArray(response[field])) errors.push(`${field} must be an array.`);
+    else if (response[field].length > 8 || response[field].some((item) => typeof item !== "string" || item.length > 500)) errors.push(`${field} exceeds response limits.`);
+  }
+
   const text = collectText(response);
+  const currentText = collectCurrentText(response);
 
   const temperature = Number(
     patientData?.vitals?.temperature
@@ -47,7 +66,7 @@ export function validateClinicalResponse(
   if (
     Number.isFinite(temperature) &&
     temperature >= 38 &&
-    text.includes("hypothermia")
+    currentText.includes("hypothermia")
   ) {
     errors.push(
       "Contradiction: hypothermia with high temperature."
@@ -57,7 +76,7 @@ export function validateClinicalResponse(
   if (
     Number.isFinite(temperature) &&
     temperature <= 35 &&
-    text.includes("hyperthermia")
+    currentText.includes("hyperthermia")
   ) {
     errors.push(
       "Contradiction: hyperthermia with low temperature."
@@ -74,8 +93,8 @@ export function validateClinicalResponse(
     Number.isFinite(oxygen) &&
     oxygen >= 95 &&
     (
-      text.includes("hypoxia") ||
-      text.includes("low oxygen")
+      currentText.includes("hypoxia") ||
+      currentText.includes("low oxygen")
     )
   ) {
     errors.push(
@@ -139,6 +158,15 @@ export function validateClinicalResponse(
     }
   });
 
+  const treatmentPhrases = ["take medicine", "take medication", "prescribe", "start antibiotics", "recommended treatment", "treat with"];
+  treatmentPhrases.forEach((phrase) => {
+    if (text.includes(phrase)) errors.push(`Unsafe treatment recommendation: ${phrase}`);
+  });
+
+  for (const forbiddenField of ["diagnosis", "medication", "treatment", "triagePriority", "priority"]) {
+    if (Object.prototype.hasOwnProperty.call(response || {}, forbiddenField)) errors.push(`Unexpected forbidden field: ${forbiddenField}`);
+  }
+
   return {
     valid: errors.length === 0,
     errors,
@@ -162,6 +190,9 @@ export function buildFallbackSummary(
     patientData?.symptoms || [];
 
   const summary = [];
+  const history = Array.isArray(patientData?.patientHistory?.completedAssessments)
+    ? patientData.patientHistory.completedAssessments.slice(0, 5)
+    : [];
 
   if (
     Number.isFinite(
@@ -202,6 +233,12 @@ export function buildFallbackSummary(
       "When did the symptoms begin?",
       "Has the patient's condition changed since arrival?",
     ],
+
+    historicalContext: history.length > 0
+      ? [`${history.length} prior completed assessment${history.length === 1 ? "" : "s"} are available for clinician review.`]
+      : [],
+    relevantChangesFromPriorAssessments: [],
+    clinicianAttentionPoints: history.length > 0 ? ["Review the structured prior assessments alongside the current findings."] : [],
 
     source: "deterministic-fallback",
   };
@@ -248,6 +285,10 @@ export function sanitizeClinicalReasoning(
       ? response.suggestedQuestions
       : [],
 
+    historicalContext: Array.isArray(response.historicalContext) ? response.historicalContext : [],
+    relevantChangesFromPriorAssessments: Array.isArray(response.relevantChangesFromPriorAssessments) ? response.relevantChangesFromPriorAssessments : [],
+    clinicianAttentionPoints: Array.isArray(response.clinicianAttentionPoints) ? response.clinicianAttentionPoints : [],
+
     source:
       response.source ||
       "validated-local-ai",
@@ -280,6 +321,10 @@ export function createFallbackReasoning(
 
     // Keep compatibility with clinical.js and TriageResult.jsx.
     keyConcerns: keyFindings,
+
+    historicalContext: Array.isArray(fallback.historicalContext) ? fallback.historicalContext : [],
+    relevantChangesFromPriorAssessments: Array.isArray(fallback.relevantChangesFromPriorAssessments) ? fallback.relevantChangesFromPriorAssessments : [],
+    clinicianAttentionPoints: Array.isArray(fallback.clinicianAttentionPoints) ? fallback.clinicianAttentionPoints : [],
 
     source:
       "deterministic-fallback",

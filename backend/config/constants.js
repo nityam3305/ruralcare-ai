@@ -11,6 +11,15 @@ export const SERVER_CONFIG = {
     "http://localhost:5173",
 };
 
+export const SPEECH_TRANSCRIPTION_CONFIG = {
+  enabled: readBoolean(process.env.SPEECH_TRANSCRIPTION_ENABLED, false),
+  provider: (process.env.SPEECH_TRANSCRIPTION_PROVIDER || "groq").trim().toLowerCase(),
+  model: process.env.SPEECH_TRANSCRIPTION_MODEL || "whisper-large-v3-turbo",
+  timeoutMs: readBoundedInteger(process.env.SPEECH_TRANSCRIPTION_TIMEOUT_MS, 30000, 60000),
+  maxBytes: 8 * 1024 * 1024,
+  maxDurationSeconds: 30,
+};
+
 function readBoolean(value, fallback = false) {
   if (typeof value !== "string") return fallback;
   return value.trim().toLowerCase() === "true";

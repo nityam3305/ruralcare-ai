@@ -32,3 +32,12 @@ test("configured danger signs interrupt only when present", () => {
     .some(({ id }) => id === "CRITICAL_RED_FLAG_SYMPTOM"), true);
   assert.equal(evaluateImmediateCriticalSafety({ symptoms: [{ name: "seizure", present: false }] }).active, false);
 });
+
+test("raw initial complaint and provisional findings are outside deterministic safety inputs", () => {
+  const result = evaluateImmediateCriticalSafety({
+    patient: { notes: "breathing difficulty and seizure" },
+    initialComplaintContext: { findings: [{ id: "seizure", present: true, verified: false }] },
+    vitals: { oxygen: 98 }, symptoms: [],
+  });
+  assert.equal(result.active, false);
+});

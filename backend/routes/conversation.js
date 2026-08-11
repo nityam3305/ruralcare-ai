@@ -20,12 +20,14 @@ import {
 import {
   runConversationInterpreterShadow,
 } from "../services/conversationalInterpreter.js";
+import { extractSymptoms } from "../services/symptomExtractor.js";
 
 const router = express.Router();
 
 const MAX_MESSAGE_LENGTH = 2000;
 const MAX_HISTORY_LENGTH = 30;
 const MAX_EXISTING_SYMPTOMS = 30;
+const MAX_INITIAL_COMPLAINT_LENGTH = 2000;
 
 function cleanString(value) {
   return typeof value === "string"
@@ -40,6 +42,25 @@ function isObject(value) {
     !Array.isArray(value)
   );
 }
+
+router.post("/initial-context", (req, res) => {
+  const originalText = typeof req.body?.originalText === "string" ? req.body.originalText : "";
+  const language = cleanString(req.body?.language);
+  if (!originalText.trim() || originalText.length > MAX_INITIAL_COMPLAINT_LENGTH || !language) {
+    return res.status(400).json({ success: false, error: "Invalid initial complaint context." });
+  }
+  const messageId = `initial-complaint-${Buffer.from(originalText).toString("base64url").slice(0, 24)}`;
+  const { extractedSymptoms } = extractSymptoms({ patientMessage: originalText, messageId, timestamp: null });
+  const findings = extractedSymptoms.map((symptom) => ({
+    ...symptom, verified: false, source: "initial-complaint", displayStatus: "needs-verification",
+    evidence: symptom.evidence ? { ...symptom.evidence, source: "initial-complaint" } : null,
+    assertionHistory: Array.isArray(symptom.assertionHistory)
+      ? symptom.assertionHistory.map((evidence) => ({ ...evidence, source: "initial-complaint" })) : [],
+  }));
+  return res.status(200).json({ success: true, context: {
+    source: "initial-complaint", originalText, translatedText: null, language, findings, verified: false, extractionStatus: "complete",
+  } });
+});
 
 function validateRequest(body) {
   const errors = [];
