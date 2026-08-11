@@ -87,24 +87,6 @@ function validateDoctorReview(body) {
     };
   }
 
-  const doctorName = cleanString(
-    doctorReview.doctorName
-  );
-
-  if (!doctorName) {
-    errors.push(
-      "Doctor name is required."
-    );
-  }
-
-  if (
-    doctorName.length > 100
-  ) {
-    errors.push(
-      "Doctor name must not exceed 100 characters."
-    );
-  }
-
   const decision = cleanString(
     doctorReview.priorityDecision
   ).toLowerCase();
@@ -238,7 +220,8 @@ router.post(
 
       const existingAssessment =
         await getAssessmentById(
-          assessmentId
+          assessmentId,
+          { hospitalId: req.auth.hospitalId }
         );
 
       if (!existingAssessment) {
@@ -282,14 +265,16 @@ router.post(
 
       const doctorReview = {
         doctorName:
-          cleanString(
-            input.doctorName
-          ),
+          req.auth.displayName,
 
         doctorRegistrationId:
-          cleanString(
-            input.doctorRegistrationId
-          ),
+          req.auth.staffId,
+
+        doctorStaffId:
+          req.auth.staffId,
+
+        hospitalId:
+          req.auth.hospitalId,
 
         aiSupportReviewed:
           input.aiSupportReviewed ===
@@ -343,6 +328,9 @@ router.post(
       const updatedAssessment = {
         ...existingAssessment,
 
+        hospitalId:
+          req.auth.hospitalId,
+
         doctorReview,
 
         workflowStatus:
@@ -361,7 +349,7 @@ router.post(
             reviewedAt,
 
           lastUpdatedBy:
-            "doctor-review-api",
+            req.auth.staffId,
 
           doctorReviewRequestId:
             req.context?.requestId ||

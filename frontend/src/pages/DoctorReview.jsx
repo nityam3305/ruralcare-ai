@@ -14,6 +14,8 @@ import {
 } from "react-router-dom";
 
 import { submitDoctorReview } from "./doctorApi";
+import { useAuth } from "../context/AuthContext";
+import { staffDisplayName } from "../services/accessPolicy.js";
 
 const PRIORITIES = [
   "Low",
@@ -45,6 +47,7 @@ function readAssessmentDraft() {
 function DoctorReview() {
   const location = useLocation();
   const navigate = useNavigate();
+  const { user } = useAuth();
   const assessmentData =
     location.state?.assessmentData ||
     location.state ||
@@ -69,8 +72,6 @@ function DoctorReview() {
       : "Low";
 
   const [form, setForm] = useState({
-    doctorName: "",
-    doctorRegistrationId: "",
     priorityDecision: "accepted",
     finalPriority: initialFinalPriority,
     overrideReason: "",
@@ -252,8 +253,10 @@ function DoctorReview() {
           {error && <div className="mt-5 flex gap-2 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-800"><AlertTriangle className="h-5 w-5 shrink-0" />{error}</div>}
 
           <div className="mt-6 grid gap-5 md:grid-cols-2">
-            <label className="text-sm font-semibold text-slate-700">Doctor Name<input required name="doctorName" value={form.doctorName} onChange={updateField} className={inputClass} /></label>
-            <label className="text-sm font-semibold text-slate-700">Registration ID<input name="doctorRegistrationId" value={form.doctorRegistrationId} onChange={updateField} className={inputClass} /></label>
+            <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 text-sm md:col-span-2">
+              <span className="font-semibold text-slate-900">Authenticated doctor:</span>{" "}
+              {staffDisplayName(user)} · {user?.staffId}
+            </div>
             <label className="text-sm font-semibold text-slate-700">Priority Decision<select name="priorityDecision" value={form.priorityDecision} onChange={updateField} className={inputClass}><option value="accepted">Accept Priority</option><option value="overridden">Override Priority</option></select></label>
             <label className="text-sm font-semibold text-slate-700">Final Priority<select name="finalPriority" value={form.finalPriority} onChange={updateField} disabled={form.priorityDecision === "accepted"} className={`${inputClass} disabled:bg-slate-100`}>{PRIORITIES.map((priority) => <option key={priority}>{priority}</option>)}</select></label>
             {form.priorityDecision === "overridden" && <label className="text-sm font-semibold text-slate-700 md:col-span-2">Override Reason<textarea required name="overrideReason" value={form.overrideReason} onChange={updateField} rows="3" className={inputClass} /></label>}

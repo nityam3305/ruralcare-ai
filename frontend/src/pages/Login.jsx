@@ -47,7 +47,7 @@ function Login() {
     }
   };
 
-  const handleSubmit = (event) => {
+  const handleSubmit = async (event) => {
     event.preventDefault();
 
     setError("");
@@ -67,9 +67,7 @@ function Login() {
 
     setIsSubmitting(true);
 
-    // Small delay to simulate authentication
-    setTimeout(() => {
-      const result = login(username, password);
+    const result = await login(username, password);
 
       if (!result.success) {
         setError(result.message);
@@ -87,7 +85,6 @@ function Login() {
       });
 
       setIsSubmitting(false);
-    }, 500);
   };
 
   return (
@@ -213,26 +210,14 @@ function Login() {
             </button>
           </form>
 
-          {/* Demo Credentials */}
+          {/* Account notice */}
           <div className="mt-6 rounded-2xl border border-blue-100 bg-blue-50 p-5">
             <p className="text-sm font-bold text-blue-900">
-              Demo Login
+              Staff Login
             </p>
 
             <div className="mt-3 space-y-1 text-sm text-blue-900/80">
-              <p>
-                <span className="font-semibold">
-                  Username:
-                </span>{" "}
-                nurse
-              </p>
-
-              <p>
-                <span className="font-semibold">
-                  Password:
-                </span>{" "}
-                ruralcare123
-              </p>
+              <p>Use the nurse or doctor account configured by the hospital deployment administrator.</p>
             </div>
           </div>
 

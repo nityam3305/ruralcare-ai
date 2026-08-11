@@ -18,6 +18,7 @@ import {
 
 import {
   calculateTriage,
+  evaluateImmediateCriticalSafety,
 } from "../services/triageEngine.js";
 
 import {
@@ -36,6 +37,7 @@ import {
 
 import {
   validateAssessment,
+  validateEmergencyAssessment,
 } from "../utils/validator.js";
 
 const router = express.Router();
@@ -176,8 +178,12 @@ router.post(
       const validationTimer =
         createTimer();
 
-      const validation =
-        validateAssessment(req.body);
+      const emergencyRequested = req.body?.emergencyInterruption === true;
+      const parsedInput = parseAssessment(req.body);
+      const preflightSafety = evaluateImmediateCriticalSafety(parsedInput);
+      const validation = emergencyRequested && preflightSafety.active
+        ? validateEmergencyAssessment(req.body)
+        : validateAssessment(req.body);
 
       trace.validation.durationMs =
         roundDuration(
@@ -226,11 +232,7 @@ router.post(
       const parsingTimer =
         createTimer();
 
-      const {
-        patient,
-        vitals,
-        symptoms,
-      } = parseAssessment(req.body);
+      const { patient, vitals, symptoms } = parsedInput;
 
       trace.parsing = {
         status: "completed",
@@ -287,13 +289,6 @@ router.post(
       };
 
       console.log(
-        `[${requestId}] Patient: ${
-          patient.patientName ||
-          "Unknown"
-        }`
-      );
-
-      console.log(
         `[${requestId}] Priority: ${triageResult.priority}`
       );
 
@@ -321,6 +316,19 @@ router.post(
         createTimer();
 
       try {
+        if (emergencyRequested && preflightSafety.active) {
+          clinicalReasoning = {
+            ...createFallbackReasoning(triageResult),
+            summary: preflightSafety.instruction,
+            keyConcerns: preflightSafety.rules.map((rule) => rule.reason),
+            suggestedQuestions: [],
+          };
+          trace.aiReview = { status: "skipped-critical-safety", durationMs: 0, attempts: 0 };
+          trace.responseValidation = { status: "not-required", durationMs: 0 };
+          trace.sanitization = { status: "deterministic", durationMs: 0 };
+          provider = "deterministic-critical-safety";
+          aiMetadata = { provider, model: null, attempts: 0, sanitized: true };
+        } else {
         const {
           reasoning,
           attempts,
@@ -407,6 +415,7 @@ router.post(
               ?.evaluationCount ??
             null,
         };
+        }
       } catch (error) {
         trace.aiReview = {
           status: "failed",
@@ -463,12 +472,26 @@ router.post(
         assessmentId,
         createdAt,
 
+        hospitalId: req.auth.hospitalId,
+
+        createdByStaffId: req.auth.staffId,
+
         aiAvailable,
         provider,
 
         patient,
         vitals,
         symptoms,
+
+        emergencyInterruption: emergencyRequested && preflightSafety.active,
+        safetyInterrupted: emergencyRequested && preflightSafety.active,
+        interruptionReason: emergencyRequested && preflightSafety.active ? "critical_safety_trigger" : null,
+        immediateSafety: emergencyRequested && preflightSafety.active ? preflightSafety : null,
+        conversation: Array.isArray(req.body?.conversation) ? req.body.conversation : [],
+        unmappedFindings: Array.isArray(req.body?.unmappedFindings) ? req.body.unmappedFindings : [],
+        conversationMetadata: req.body?.conversationMetadata && typeof req.body.conversationMetadata === "object"
+          ? req.body.conversationMetadata
+          : null,
 
         triageResult,
 
@@ -531,6 +554,10 @@ router.post(
             requestId,
 
             assessmentId,
+
+            hospitalId: req.auth.hospitalId,
+
+            staffId: req.auth.staffId,
           },
         };
 

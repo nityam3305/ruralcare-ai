@@ -36,8 +36,17 @@ export function parseAssessment(body = {}) {
 
   const symptoms = Array.isArray(body.symptoms)
     ? body.symptoms.map((symptom) => ({
+        id: cleanString(symptom.id),
         name: cleanString(symptom.name),
+        present: symptom.present !== false,
         confidence: cleanString(symptom.confidence),
+        duration: symptom.duration ?? null,
+        severity: symptom.severity ?? null,
+        attributes: symptom.attributes && typeof symptom.attributes === "object" ? symptom.attributes : {},
+        evidence: symptom.evidence ?? null,
+        assertionHistory: Array.isArray(symptom.assertionHistory) ? symptom.assertionHistory : [],
+        correctionCount: Number.isInteger(symptom.correctionCount) ? symptom.correctionCount : 0,
+        source: cleanString(symptom.source),
       }))
     : [];
 

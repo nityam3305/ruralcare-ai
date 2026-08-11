@@ -39,6 +39,7 @@ router.get("/", async (req, res, next) => {
       limit,
       priority: priority || undefined,
       search: search || undefined,
+      hospitalId: req.auth.hospitalId,
     });
 
     return res.status(200).json({
@@ -73,7 +74,8 @@ router.get("/:id", async (req, res, next) => {
     }
 
     const assessment = await getAssessmentById(
-      assessmentId
+      assessmentId,
+      { hospitalId: req.auth.hospitalId }
     );
 
     if (!assessment) {

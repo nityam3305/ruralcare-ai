@@ -48,6 +48,9 @@ function App() {
           element={<Dashboard />}
         />
 
+      </Route>
+
+      <Route element={<ProtectedRoute allowedRoles={["nurse"]} />}>
         <Route
           path="/assessment"
           element={
@@ -73,20 +76,17 @@ function App() {
           path="/triage-result"
           element={<TriageResult />}
         />
-
         <Route
-          path="/doctor-review"
-          element={<DoctorReview />}
-        />
-      </Route>
-
-      <Route 
           path="/symptom-chat" 
           element={<SymptomChat />} />
-
-      <Route
+        <Route
           path="/nurse-verification"
           element={<NurseVerification />} />
+      </Route>
+
+      <Route element={<ProtectedRoute allowedRoles={["doctor"]} />}>
+        <Route path="/doctor-review" element={<DoctorReview />} />
+      </Route>
 
       <Route
         path="*"

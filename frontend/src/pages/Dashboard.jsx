@@ -29,7 +29,8 @@ import {
 
 import { useNavigate } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
-import { apiUrl } from "../config/api";
+import { apiRequest } from "../services/apiClient";
+import { roleDisplayName, staffDisplayName } from "../services/accessPolicy.js";
 
 const PRIORITY_ORDER = {
   Critical: 4,
@@ -296,7 +297,7 @@ function QueuePatientCard({
             </div>
           </div>
 
-          <button
+          {onReview && <button
             type="button"
             onClick={() => onReview(patient)}
             className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-slate-900 px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-slate-800 lg:w-auto"
@@ -304,7 +305,7 @@ function QueuePatientCard({
             Review Assessment
 
             <ArrowRight className="h-4 w-4" />
-          </button>
+          </button>}
         </div>
       </div>
     </article>
@@ -352,9 +353,9 @@ function Dashboard() {
           queueResponse,
           statisticsResponse,
         ] = await Promise.all([
-          fetch(apiUrl("/api/queue?limit=100")),
+          apiRequest("/api/queue?limit=100"),
 
-          fetch(apiUrl("/api/statistics")),
+          apiRequest("/api/statistics"),
         ]);
 
         const queueData =
@@ -482,6 +483,8 @@ function Dashboard() {
   );
 
   useEffect(() => {
+    // Initial loading is intentionally owned by this polling effect.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     loadDashboardData();
 
     const intervalId =
@@ -618,53 +621,18 @@ function Dashboard() {
     });
   };
 
-  function handleReview(patient) {
-    navigate("/triage-result", {
-      state: {
-        assessmentData: {
-          patient:
-            patient.patient || {},
-
-          vitals:
-            patient.vitals || {},
-
-          symptoms:
-            patient.symptoms || [],
-
-          triageResult: {
-            priority:
-              patient.priority ||
-              patient.triageResult
-                ?.priority ||
-              "Moderate",
-
-            reasons:
-              patient.triageResult
-                ?.reasons?.length > 0
-                ? patient.triageResult
-                    .reasons
-                : patient.primaryReason
-                  ? [
-                      patient.primaryReason,
-                    ]
-                  : [
-                      "Assessment requires healthcare worker review.",
-                    ],
-          },
-
-          clinicalSummary:
-            patient.clinicalSummary ||
-            patient.clinicalReasoning ||
-            {
-              summary:
-                "This assessment was generated in demo mode for hackathon presentation.",
-            },
-
-          assessmentId:
-            patient.assessmentId,
-        },
-      },
-    });
+  async function handleReview(patient) {
+    try {
+      const response = await apiRequest(`/api/assessments/${encodeURIComponent(patient.assessmentId)}`);
+      const data = await response.json();
+      if (!response.ok || !data.assessment) throw new Error(data.error || "Assessment unavailable.");
+      sessionStorage.setItem("currentAssessmentDraft", JSON.stringify(data.assessment));
+      navigate(user?.role === "doctor" ? "/doctor-review" : "/triage-result", {
+        state: { assessmentData: data.assessment, persistedAssessment: true },
+      });
+    } catch (reviewError) {
+      setError(reviewError.message || "The assessment could not be opened.");
+    }
   }
 
   const handleRefresh = () => {
@@ -693,13 +661,11 @@ function Dashboard() {
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
             <div className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-2.5">
               <p className="text-sm font-semibold text-slate-900">
-                {user?.name ||
-                  "Healthcare Worker"}
+                {staffDisplayName(user)}
               </p>
 
               <p className="text-xs text-slate-500">
-                {user?.role ||
-                  "Healthcare Worker"}
+                {roleDisplayName(user?.role)}
 
                 {user?.clinic
                   ? ` • ${user.clinic}`
@@ -707,7 +673,7 @@ function Dashboard() {
               </p>
             </div>
 
-            <button
+            {user?.role === "nurse" && <button
               type="button"
               onClick={() =>
                 navigate("/assessment")
@@ -717,7 +683,7 @@ function Dashboard() {
               <Plus className="h-4 w-4" />
 
               New Assessment
-            </button>
+            </button>}
 
             <button
               type="button"
@@ -736,8 +702,7 @@ function Dashboard() {
         <div className="mb-8">
           <h2 className="text-2xl font-bold text-slate-900">
             Welcome back,{" "}
-            {user?.name ||
-              "Healthcare Worker"}
+            {staffDisplayName(user)}
           </h2>
 
           <p className="mt-1 text-sm text-slate-500">
@@ -745,6 +710,11 @@ function Dashboard() {
             sorted by deterministic
             clinical priority.
           </p>
+          {user?.role === "hospital_admin" && (
+            <p className="mt-3 rounded-xl border border-blue-200 bg-blue-50 px-4 py-3 text-sm font-medium text-blue-800">
+              Read-only hospital administrator view. Clinical assessments and reviews remain restricted to nurses and doctors.
+            </p>
+          )}
         </div>
 
         <ClinicStatus />
@@ -935,9 +905,7 @@ function Dashboard() {
                       patient.queuePosition
                     }
                     patient={patient}
-                    onReview={
-                      handleReview
-                    }
+                    onReview={user?.role === "hospital_admin" ? null : handleReview}
                   />
                 )
               )
@@ -955,7 +923,7 @@ function Dashboard() {
                   patient to the queue.
                 </p>
 
-                <button
+                {user?.role === "nurse" && <button
                   type="button"
                   onClick={() =>
                     navigate(
@@ -967,7 +935,7 @@ function Dashboard() {
                   <Plus className="h-4 w-4" />
 
                   Start Assessment
-                </button>
+                </button>}
               </div>
             ) : (
               <div className="rounded-2xl border border-dashed border-slate-300 bg-slate-50 py-12 text-center">

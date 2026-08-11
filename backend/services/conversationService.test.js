@@ -11,10 +11,46 @@ import {
   CONVERSATIONAL_INTERPRETER_OFFLINE_CONFIG,
   resolveDevelopmentInterpreterEnabled,
 } from "../config/constants.js";
+import { validateInterpreterOutput } from "./conversationalInterpreter.js";
 
 test("development interpreter integration defaults to disabled", () => {
   assert.equal(CONVERSATIONAL_INTERPRETER_DEVELOPMENT_CONFIG.enabled, false);
   assert.equal(CONVERSATIONAL_INTERPRETER_OFFLINE_CONFIG.enabled, false);
+});
+
+test("critical safety preflight interrupts every controller path without provider calls", async () => {
+  const input = {
+    patient: { language: "Gujarati" },
+    vitals: { oxygen: 89 },
+    patientMessage: "ચાલુ રાખો",
+    conversation: [],
+    existingSymptoms: [],
+  };
+  let productionCalls = 0;
+  let interpreterCalls = 0;
+  let fallbackCalls = 0;
+  const results = await Promise.all([
+    generateConversationTurn(input, { providerGenerator: async () => { productionCalls += 1; throw new Error("must not run"); } }),
+    generateDevelopmentInterpreterTurn(input, { interpreterCall: async () => { interpreterCalls += 1; throw new Error("must not run"); } }),
+    createConversationFallback(input).then((result) => { fallbackCalls += 0; return result; }),
+  ]);
+  assert.equal(productionCalls + interpreterCalls + fallbackCalls, 0);
+  for (const result of results) {
+    assert.equal(result.conversationComplete, false);
+    assert.equal(result.safetyInterrupted, true);
+    assert.equal(result.interruptionReason, "critical_safety_trigger");
+    assert.equal(result.questionKey, null);
+    assert.equal(result.questionType, null);
+    assert.equal(result.safety.primaryRule.id, "CRITICAL_LOW_OXYGEN");
+  }
+});
+
+test("denied configured danger sign does not interrupt", async () => {
+  const result = await createConversationFallback({
+    patientMessage: "chest pain is not present",
+    existingSymptoms: [{ id: "chestPain", name: "chest pain", present: false }],
+  });
+  assert.notEqual(result.safetyInterrupted, true);
 });
 
 test("development interpreter requires both opt-in flags in production", () => {
@@ -794,6 +830,67 @@ test("Phase 3B contextual answers and candidate alignment remain deterministic",
     assert.equal(result.questionKey, "symptom:vomiting:blood");
     assert.match(result.assistantMessageEnglish, /blood/i);
   }
+});
+
+test("development v3 retains a grounded inline fever duration and advances to severity", async () => {
+  const message = "મને બે દિવસથી તાવ છે";
+  const { result } = await developmentTurn(developmentInput(message), v3Interpretation({
+    englishMeaning: "I have had a fever for two days.",
+    symptomAssertions: [{ symptomId: "fever", status: "present", duration: null,
+      severity: null, attributes: {}, evidenceText: "તાવ છે" }],
+  }));
+  const fever = result.symptoms.find(({ id }) => id === "fever");
+  assert.equal(fever.present, true);
+  assert.equal(fever.duration, "2 days");
+  assert.equal(fever.evidence.originalText, message);
+  assert.equal(result.questionKey, "symptom:fever:severity");
+});
+
+test("development v3 attaches inline durations to their independent symptom clauses", async () => {
+  const message = "મને બે દિવસથી તાવ છે અને કાલથી પેટમાં દુખે છે";
+  const { result } = await developmentTurn(developmentInput(message), v3Interpretation({
+    symptomAssertions: [
+      { symptomId: "fever", status: "present", duration: null, severity: null, attributes: {}, evidenceText: "તાવ છે" },
+      { symptomId: "abdominalPain", status: "present", duration: null, severity: null, attributes: {}, evidenceText: "પેટમાં દુખે છે" },
+    ],
+  }));
+  const fever = result.symptoms.find(({ id }) => id === "fever");
+  const abdominalPain = result.symptoms.find(({ id }) => id === "abdominalPain");
+  assert.equal(fever.duration, "2 days");
+  assert.equal(fever.evidence.originalText, "મને બે દિવસથી તાવ છે");
+  assert.equal(abdominalPain.duration, "since yesterday");
+  assert.equal(abdominalPain.evidence.originalText, "કાલથી પેટમાં દુખે છે");
+  assert.equal(result.questionKey, "symptom:fever:severity");
+});
+
+test("development v3 retains fever duration alongside an independently denied cough", async () => {
+  const message = "મને બે દિવસથી તાવ છે પણ ઉધરસ નથી";
+  const { result } = await developmentTurn(developmentInput(message), v3Interpretation({
+    symptomAssertions: [
+      { symptomId: "fever", status: "present", duration: null, severity: null, attributes: {}, evidenceText: "તાવ છે" },
+      { symptomId: "cough", status: "denied", duration: null, severity: null, attributes: {}, evidenceText: "ઉધરસ નથી" },
+    ],
+  }));
+  assert.equal(result.symptoms.find(({ id }) => id === "fever").duration, "2 days");
+  assert.equal(result.symptoms.find(({ id }) => id === "cough").present, false);
+  assert.equal(result.questionKey, "symptom:fever:severity");
+});
+
+test("development v3 does not retain a duration rejected for missing patient grounding", async () => {
+  const message = "મને તાવ છે";
+  const raw = v3Interpretation({
+    symptomAssertions: [{ symptomId: "fever", status: "present", duration: "2 days",
+      severity: null, attributes: {}, evidenceText: message }],
+  });
+  const validated = validateInterpreterOutput(raw, {
+    latestPatientMessage: message,
+    allowedSymptomIds: ["fever"],
+    currentSymptoms: [],
+  });
+  assert.equal(validated.interpretation.symptomAssertions[0].duration, null);
+  const { result } = await developmentTurn(developmentInput(message), validated.interpretation);
+  assert.equal(result.symptoms.find(({ id }) => id === "fever").duration, null);
+  assert.equal(result.questionKey, "symptom:fever:duration");
 });
 
 test("Phase 3B preserves independent symptoms, corrections, negation and safe acknowledgements", async () => {

@@ -1,5 +1,7 @@
 import { sendConversationTurn } from "../services/conversationApi";
-import { calculateWarnings } from "../services/assessmentWarnings";
+import { calculateCriticalWarnings, calculateWarnings } from "../services/assessmentWarnings";
+import { canApplyConversationResponse, canResumeRoutineQuestions } from "../services/clinicalInterruptionState";
+import { createEmergencyHandoffPayload } from "../services/emergencyHandoff";
 import {
     createNurseSymptom,
     formatSymptomsForAssessment,
@@ -248,6 +250,9 @@ export default function ClinicalAssessment() {
         setConversationComplete,
     ] = useState(false);
 
+    const [safetyPaused, setSafetyPaused] = useState(false);
+    const [interruptionRules, setInterruptionRules] = useState([]);
+
     const [
         isListening,
         setIsListening,
@@ -275,6 +280,8 @@ export default function ClinicalAssessment() {
 
     const recognitionRef =
         useRef(null);
+    const conversationAbortRef = useRef(null);
+    const requestGenerationRef = useRef(0);
 
     const messageListRef =
         useRef(null);
@@ -287,6 +294,25 @@ export default function ClinicalAssessment() {
             ),
         [vitals, symptoms]
     );
+    const criticalWarnings = useMemo(
+        () => calculateCriticalWarnings(vitals, symptoms),
+        [vitals, symptoms]
+    );
+
+    useEffect(() => {
+        if (criticalWarnings.length === 0) return;
+        requestGenerationRef.current += 1;
+        conversationAbortRef.current?.abort();
+        conversationAbortRef.current = null;
+        recognitionRef.current?.stop?.();
+        window.speechSynthesis?.cancel?.();
+        // This effect atomically transitions the UI after a deterministic safety input change.
+        // eslint-disable-next-line react-hooks/set-state-in-effect
+        setIsListening(false);
+        setConversationLoading(false);
+        setSafetyPaused(true);
+        setInterruptionRules(criticalWarnings);
+    }, [criticalWarnings]);
 
     useEffect(() => {
         const messageList =
@@ -304,6 +330,7 @@ export default function ClinicalAssessment() {
 
     useEffect(() => {
         return () => {
+            conversationAbortRef.current?.abort();
             recognitionRef.current?.stop?.();
             window.speechSynthesis?.cancel?.();
         };
@@ -379,7 +406,8 @@ export default function ClinicalAssessment() {
         if (
             !patientMessage ||
             conversationLoading ||
-            conversationComplete
+            conversationComplete ||
+            safetyPaused
         ) {
             return;
         }
@@ -414,6 +442,11 @@ export default function ClinicalAssessment() {
 
         setMessageInput("");
 
+        const controller = new AbortController();
+        conversationAbortRef.current?.abort();
+        conversationAbortRef.current = controller;
+        const requestGeneration = ++requestGenerationRef.current;
+
         try {
             const response =
                 await sendConversationTurn({
@@ -432,7 +465,10 @@ export default function ClinicalAssessment() {
                     language:
                         patient.language ||
                         "English",
+                    signal: controller.signal,
                 });
+
+            if (!canApplyConversationResponse({ requestGeneration, currentGeneration: requestGenerationRef.current, aborted: controller.signal.aborted })) return;
 
             const translatedPatientEntry = {
                 ...patientEntry,
@@ -498,11 +534,19 @@ export default function ClinicalAssessment() {
                 true
             );
 
+            if (response.safetyInterrupted === true) {
+                setSafetyPaused(true);
+                setInterruptionRules(Array.isArray(response.safety?.rules) ? response.safety.rules : []);
+                recognitionRef.current?.stop?.();
+                window.speechSynthesis?.cancel?.();
+            }
+
             setAiAvailable(
                 response.aiAvailable !==
                 false
             );
         } catch (error) {
+            if (!canApplyConversationResponse({ requestGeneration, currentGeneration: requestGenerationRef.current, aborted: controller.signal.aborted })) return;
             console.error(
                 "Conversation request failed:",
                 error
@@ -515,10 +559,14 @@ export default function ClinicalAssessment() {
 
             setAiAvailable(false);
         } finally {
-            setConversationLoading(false);
+            if (requestGeneration === requestGenerationRef.current) {
+                setConversationLoading(false);
+                conversationAbortRef.current = null;
+            }
         }
     }
     function startListening() {
+        if (safetyPaused) return;
         setVoiceError("");
 
         const SpeechRecognition =
@@ -597,6 +645,7 @@ export default function ClinicalAssessment() {
     }
 
     function speakText(text) {
+        if (safetyPaused) return;
         if (
             !(
                 "speechSynthesis" in
@@ -699,6 +748,32 @@ export default function ClinicalAssessment() {
         setConversationError("");
 
         setAiAvailable(true);
+        setSafetyPaused(false);
+        setInterruptionRules([]);
+    }
+
+    function resumeRoutineQuestions() {
+        if (!canResumeRoutineQuestions(criticalWarnings)) return;
+        setSafetyPaused(false);
+        setInterruptionRules([]);
+    }
+
+    function proceedToEmergencyHandoff() {
+        const assessmentData = createEmergencyHandoffPayload({
+            patient,
+            vitals,
+            symptoms: formatSymptomsForBackend(symptoms),
+            unmappedFindings,
+            conversation,
+            criticalRules: criticalWarnings.length ? criticalWarnings : interruptionRules,
+            conversationMetadata: {
+                aiAvailable,
+                language: patient.language,
+                messageCount: conversation.length,
+            },
+        });
+        sessionStorage.setItem("currentAssessmentDraft", JSON.stringify(assessmentData));
+        navigate("/triage-result", { state: assessmentData });
     }
 
     function validateAssessment() {
@@ -911,18 +986,34 @@ export default function ClinicalAssessment() {
             </header>
 
             <div className="mx-auto max-w-7xl px-4 py-6 sm:px-6">
-                {hasCriticalWarning && (
-                    <section className="mb-6 flex gap-4 rounded-2xl border border-red-300 bg-red-100 p-5 text-red-900">
+                {(hasCriticalWarning || safetyPaused) && (
+                    <section role="alert" className="mb-6 flex flex-col gap-4 rounded-2xl border border-red-400 bg-red-100 p-5 text-red-950 shadow-sm dark:border-red-500 dark:bg-red-950 dark:text-red-50 sm:flex-row">
                         <ShieldAlert className="h-7 w-7 shrink-0" />
 
-                        <div>
+                        <div className="min-w-0 flex-1">
                             <h2 className="font-black">
-                                Provisional Critical Warning
+                                તાત્કાલિક સુરક્ષા વિરામ / Immediate safety interruption
                             </h2>
 
                             <p className="mt-1 text-sm">
-                                Verify the recorded values immediately. The final priority will be calculated after nurse review.
+                                નિયમિત પ્રશ્નો રોકવામાં આવ્યા છે. તાત્કાલિક લાયક આરોગ્ય વ્યાવસાયિક દ્વારા મૂલ્યાંકન કરાવો. આ નિદાન નથી.
                             </p>
+                            <p className="mt-1 text-sm">
+                                Routine questions are paused. Obtain immediate assessment by a qualified healthcare professional. This is not a diagnosis.
+                            </p>
+                            <ul className="mt-3 space-y-1 text-sm font-semibold">
+                                {(interruptionRules.length ? interruptionRules : criticalWarnings).map((rule) => (
+                                    <li key={rule.id}>{rule.id} — {rule.title}: {String(rule.observedValue)}{rule.unit || ""} ({rule.operator} {String(rule.threshold)}{rule.unit || ""})</li>
+                                ))}
+                            </ul>
+                            <div className="mt-4 flex flex-wrap gap-2">
+                                <button type="button" onClick={proceedToEmergencyHandoff} className="rounded-xl bg-red-700 px-4 py-2 font-bold text-white hover:bg-red-800">
+                                    Emergency handoff
+                                </button>
+                                <button type="button" disabled={criticalWarnings.length > 0} onClick={resumeRoutineQuestions} className="rounded-xl border border-red-500 bg-white px-4 py-2 font-bold text-red-800 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-red-950 dark:text-red-100">
+                                    Resume routine questions
+                                </button>
+                            </div>
                         </div>
                     </section>
                 )}
@@ -1086,6 +1177,7 @@ export default function ClinicalAssessment() {
                                             ? stopListening
                                             : startListening
                                     }
+                                    disabled={safetyPaused}
                                     className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-xl text-white transition ${isListening
                                         ? "animate-pulse bg-red-600"
                                         : "bg-blue-600 hover:bg-blue-700"
@@ -1107,7 +1199,7 @@ export default function ClinicalAssessment() {
                                     type="text"
                                     value={messageInput}
                                     disabled={
-                                        conversationLoading
+                                        conversationLoading || safetyPaused
                                     }
                                     onChange={(event) =>
                                         setMessageInput(
@@ -1135,6 +1227,7 @@ export default function ClinicalAssessment() {
                                     type="button"
                                     disabled={
                                         conversationLoading ||
+                                        safetyPaused ||
                                         !messageInput.trim()
                                     }
                                     onClick={

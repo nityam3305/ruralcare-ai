@@ -1,12 +1,12 @@
-import React, {
+import {
   useEffect,
+  useMemo,
   useRef,
   useState,
 } from "react";
 
 import {
   AlertTriangle,
-  ArrowRight,
   Bot,
   CheckCircle2,
   ClipboardCheck,
@@ -22,7 +22,12 @@ import {
   useNavigate,
 } from "react-router-dom";
 
-import { apiUrl } from "../config/api";
+import { apiRequest } from "../services/apiClient";
+import {
+  createClinicalSubmissionPayload,
+  isConfirmedEmergencyResponse,
+  unresolvedEmergencyResult,
+} from "../services/emergencyHandoff";
 
 function readAssessmentDraft() {
   try {
@@ -42,47 +47,43 @@ export default function TriageResult({
   const location = useLocation();
   const navigate = useNavigate();
 
+  const assessmentData = useMemo(() =>
+    assessmentDataProp || location.state?.assessmentData || location.state ||
+    readAssessmentDraft() || {}, [assessmentDataProp, location.state]);
+  const isPersistedReview =
+    location.state?.persistedAssessment === true && Boolean(assessmentData.assessmentId);
+
   const [clinicalSummary, setClinicalSummary] =
-    useState(null);
+    useState(isPersistedReview ? assessmentData.clinicalReasoning || null : null);
 
   const [
     backendTriageResult,
     setBackendTriageResult,
-  ] = useState(null);
+  ] = useState(isPersistedReview ? assessmentData.triageResult || null : null);
 
   const [loading, setLoading] =
-    useState(true);
+    useState(!isPersistedReview);
 
   const [error, setError] =
     useState("");
 
   const hasFetchedRef = useRef(false);
 
-  const assessmentData =
-    assessmentDataProp ||
-    location.state?.assessmentData ||
-    location.state ||
-    readAssessmentDraft() ||
-    {};
+  const patient = useMemo(() => assessmentData.patient || {}, [assessmentData]);
 
-  const patient =
-    assessmentData.patient || {};
+  const vitals = useMemo(() => assessmentData.vitals || {}, [assessmentData]);
 
-  const vitals =
-    assessmentData.vitals || {};
-
-  const symptoms = Array.isArray(
-    assessmentData.symptoms
-  )
-    ? assessmentData.symptoms
-    : [];
+  const symptoms = useMemo(() => Array.isArray(assessmentData.symptoms)
+    ? assessmentData.symptoms : [], [assessmentData]);
 
   const frontendTriageResult =
     assessmentData.triageResult || null;
+  const emergencyRequested = assessmentData.emergencyInterruption === true ||
+    assessmentData.immediateSafety?.active === true;
 
   const finalTriageResult =
     backendTriageResult ||
-    frontendTriageResult || {
+    (emergencyRequested ? unresolvedEmergencyResult() : frontendTriageResult) || {
       priority: "Routine",
       reasons: [
         "No triage result was available.",
@@ -101,12 +102,19 @@ export default function TriageResult({
       return;
     }
 
+    if (isPersistedReview) {
+      hasFetchedRef.current = true;
+      return;
+    }
+
     if (
       !patient ||
       Object.keys(patient).length === 0 ||
       !vitals ||
       Object.keys(vitals).length === 0
     ) {
+      // This effect owns the request lifecycle and its missing-input state.
+      // eslint-disable-next-line react-hooks/set-state-in-effect
       setLoading(false);
 
       setError(
@@ -128,16 +136,10 @@ export default function TriageResult({
       setError("");
 
       try {
-        const requestBody = {
-          patient,
-          vitals,
-          symptoms,
-          triageResult:
-            frontendTriageResult,
-        };
+        const requestBody = createClinicalSubmissionPayload(assessmentData);
 
-        const response = await fetch(
-          apiUrl("/api/clinical-reasoning"),
+        const response = await apiRequest(
+          "/api/clinical-reasoning",
           {
             method: "POST",
 
@@ -169,6 +171,10 @@ export default function TriageResult({
               data.error ||
               `Request failed with status ${response.status}.`
           );
+        }
+
+        if (emergencyRequested && !isConfirmedEmergencyResponse(data)) {
+          throw new Error("Emergency confirmation response was missing deterministic Critical rule metadata.");
         }
 
         const returnedSummary =
@@ -243,6 +249,10 @@ export default function TriageResult({
               assessmentData.provisionalWarnings,
             conversationMetadata:
               assessmentData.conversationMetadata,
+            emergencyInterruption:
+              data.emergencyInterruption === true,
+            immediateSafety:
+              data.immediateSafety || assessmentData.immediateSafety,
             assessmentId:
               data.assessmentId ||
               assessmentData.assessmentId,
@@ -266,6 +276,16 @@ export default function TriageResult({
         );
 
         setError(requestError.message);
+
+        if (emergencyRequested) {
+          setBackendTriageResult(unresolvedEmergencyResult());
+          setClinicalSummary({
+            summary: "Critical safety interruption remains active. Emergency handoff could not be recorded; immediate professional assessment is still required.",
+            keyFindings: [], suggestedQuestions: [], source: "emergency-unconfirmed",
+            aiAvailable: false, metadata: { fallbackUsed: true },
+          });
+          return;
+        }
 
         setClinicalSummary({
           summary:
@@ -300,6 +320,8 @@ export default function TriageResult({
     fetchClinicalSummary();
   }, [
     assessmentData,
+    emergencyRequested,
+    isPersistedReview,
     frontendTriageResult,
     patient,
     symptoms,
@@ -444,28 +466,6 @@ export default function TriageResult({
       className:
         "bg-slate-100 text-slate-700 border-slate-200",
     };
-  }
-
-  function handleDoctorReviewNavigation() {
-    const finalizedAssessment = {
-      ...assessmentData,
-      triageResult: finalTriageResult,
-      clinicalReasoning:
-        clinicalSummary ||
-        assessmentData.clinicalReasoning,
-    };
-
-    sessionStorage.setItem(
-      "currentAssessmentDraft",
-      JSON.stringify(finalizedAssessment)
-    );
-
-    navigate("/doctor-review", {
-      state: {
-        assessmentData:
-          finalizedAssessment,
-      },
-    });
   }
 
   const priorityStyles =
@@ -663,6 +663,7 @@ export default function TriageResult({
                             rule.id ||
                             "Safety trigger"}
                         </h3>
+                        <p className="mt-1 text-xs font-bold text-slate-600">{rule.id}</p>
                       </div>
 
                       <span
@@ -677,6 +678,12 @@ export default function TriageResult({
                     <p className="mt-3 text-sm text-slate-700">
                       {rule.reason}
                     </p>
+
+                    {rule.observedValue !== undefined && rule.threshold !== undefined && (
+                      <p className="mt-2 text-sm font-bold text-slate-800">
+                        Observed: {String(rule.observedValue)}{rule.unit || ""} · Rule: {rule.operator} {String(rule.threshold)}{rule.unit || ""}
+                      </p>
+                    )}
 
                     {rule.evidence
                       ?.displayValue && (
@@ -887,12 +894,11 @@ export default function TriageResult({
           <button
             type="button"
             onClick={
-              handleDoctorReviewNavigation
+              () => navigate("/dashboard")
             }
             className="inline-flex items-center gap-2 rounded-xl bg-blue-600 px-6 py-3 font-semibold text-white shadow-sm transition hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2"
           >
-            Proceed to Doctor Review
-            <ArrowRight className="h-4 w-4" />
+            Return to Dashboard
           </button>
         </div>
       </div>

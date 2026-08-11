@@ -370,7 +370,7 @@ function NurseVerification() {
         <div className="mt-8 flex flex-col-reverse gap-3 sm:flex-row sm:justify-between">
           <button
             onClick={() =>
-              navigate("/symptom-chat", {
+              navigate("/clinical-assessment", {
                 state: {
                   patient,
                   vitals,

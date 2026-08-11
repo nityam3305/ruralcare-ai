@@ -1,6 +1,4 @@
-const API_BASE_URL =
-  import.meta.env.VITE_API_BASE_URL ||
-  "http://localhost:5000";
+import { apiRequest } from "./apiClient";
 
 const DEFAULT_TIMEOUT_MS = 60000;
 const MAX_CONVERSATION_MESSAGES = 6;
@@ -171,6 +169,7 @@ export async function sendConversationTurn({
   conversation = [],
   existingSymptoms = [],
   language = "English",
+  signal = null,
 }) {
   const cleanPatientMessage =
     cleanString(patientMessage);
@@ -189,6 +188,10 @@ export async function sendConversationTurn({
 
   const controller =
     new AbortController();
+  let timedOut = false;
+  const abortFromCaller = () => controller.abort(signal?.reason);
+  if (signal?.aborted) abortFromCaller();
+  else signal?.addEventListener?.("abort", abortFromCaller, { once: true });
 
   const configuredTimeout =
     Number(
@@ -206,12 +209,13 @@ export async function sendConversationTurn({
 
   const timeoutId =
     window.setTimeout(() => {
+      timedOut = true;
       controller.abort();
     }, timeoutMilliseconds);
 
   try {
-    const response = await fetch(
-      `${API_BASE_URL}/api/conversation/turn`,
+    const response = await apiRequest(
+      "/api/conversation/turn",
       {
         method: "POST",
 
@@ -298,11 +302,13 @@ export async function sendConversationTurn({
     if (
       error.name === "AbortError"
     ) {
+      if (!timedOut && signal?.aborted) throw error;
       throw new Error(
         `The AI took longer than ${Math.round(
           timeoutMilliseconds /
             1000
-        )} seconds to respond. Please try again.`
+        )} seconds to respond. Please try again.`,
+        { cause: error }
       );
     }
 
@@ -310,7 +316,8 @@ export async function sendConversationTurn({
       error instanceof TypeError
     ) {
       throw new Error(
-        "Unable to connect to the Rural Care AI backend. Make sure the backend is running on port 5000."
+        "Unable to connect to the Rural Care AI backend. Make sure the backend is running on port 5000.",
+        { cause: error }
       );
     }
 
@@ -319,5 +326,6 @@ export async function sendConversationTurn({
     window.clearTimeout(
       timeoutId
     );
+    signal?.removeEventListener?.("abort", abortFromCaller);
   }
 }

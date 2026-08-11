@@ -1,8 +1,12 @@
 import { ArrowRight, HeartPulse, Languages, ShieldCheck } from "lucide-react";
 import { useNavigate } from "react-router-dom";
+import { useAuth } from "../context/AuthContext";
+import { welcomePrimaryAction } from "../services/accessPolicy.js";
 
 function Welcome() {
   const navigate = useNavigate();
+  const { isAuthenticated } = useAuth();
+  const primaryAction = welcomePrimaryAction(isAuthenticated);
 
   return (
     <div className="min-h-screen bg-slate-50">
@@ -45,18 +49,11 @@ function Welcome() {
 
             <div className="mt-8 flex flex-col gap-4 sm:flex-row">
               <button
-                onClick={() => navigate("/language")}
+                onClick={() => navigate(primaryAction.path)}
                 className="flex items-center justify-center gap-2 rounded-xl bg-blue-600 px-6 py-3.5 font-semibold text-white shadow-sm transition hover:bg-blue-700"
               >
-                Start Assessment
+                {primaryAction.label}
                 <ArrowRight className="h-5 w-5" />
-              </button>
-
-              <button
-                onClick={() => navigate("/login")}
-                className="rounded-xl border border-slate-300 bg-white px-6 py-3.5 font-semibold text-slate-700 transition hover:bg-slate-50"
-              >
-                Healthcare Worker Login
               </button>
             </div>
 

@@ -1,4 +1,4 @@
-import { apiUrl } from "../config/api.js";
+import { apiRequest } from "./apiClient.js";
 
 export async function generateClinicalReasoning({
   patient = {},
@@ -7,8 +7,8 @@ export async function generateClinicalReasoning({
   triageResult = {},
 }) {
   try {
-    const response = await fetch(
-      apiUrl("/api/clinical-reasoning"),
+    const response = await apiRequest(
+      "/api/clinical-reasoning",
       {
         method: "POST",
 

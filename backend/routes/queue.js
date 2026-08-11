@@ -200,6 +200,7 @@ router.get(
       const assessments =
         await getAssessments({
           limit: 500,
+          hospitalId: req.auth.hospitalId,
         });
 
       const filtered =
@@ -341,6 +342,7 @@ router.get(
       const assessments =
         await getAssessments({
           limit: 500,
+          hospitalId: req.auth.hospitalId,
         });
 
       const activeRecords =

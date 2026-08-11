@@ -16,6 +16,7 @@ import {
 import Groq from "groq-sdk";
 import { normalizeClinicalText } from "../utils/textNormalizer.js";
 import { getCatalogEntry } from "../config/symptomCatalog.js";
+import { evaluateImmediateCriticalSafety } from "./triageEngine.js";
 
 const DEFAULT_GROQ_MODEL = "llama-3.3-70b-versatile";
 const DEFAULT_GROQ_TIMEOUT_MS = 10000;
@@ -1188,6 +1189,11 @@ export async function generateConversationTurn({
             safePatient.language
         ) ||
         "English";
+    const criticalInterruption = createImmediateCriticalInterruption({
+        patient: safePatient, vitals: safeVitals, conversation: normalizedConversation,
+        existingSymptoms: normalizedSymptoms, patientMessage: cleanPatientMessage, language: selectedLanguage,
+    });
+    if (criticalInterruption) return criticalInterruption;
     if (!cleanPatientMessage) {
         throw new Error(
             "A patient message is required to generate a conversation turn."
@@ -1739,6 +1745,84 @@ function convertInterpreterAssertions({ interpretation, messageContext }) {
     );
 }
 
+function criticalRedFlagProjection(safety) {
+    const flags = safety.rules.map((rule) => ({
+        code: rule.id, level: "critical", title: rule.title, reason: rule.reason,
+        symptomId: null, vital: rule.evidence?.type === "vital-sign" ? rule.evidence : null,
+        observedValue: rule.observedValue, unit: rule.unit, threshold: rule.threshold,
+    }));
+    return { hasRedFlag: true, highestLevel: "critical", interruptConversation: true,
+        requiresImmediateReview: true, flags, primaryFlag: flags[0] || null };
+}
+
+export function createImmediateCriticalInterruption({
+    patient = {}, vitals = {}, conversation = [], existingSymptoms = [], patientMessage = "", language = "English",
+} = {}) {
+    const normalizedConversation = normalizeConversation(conversation);
+    const normalizedSymptoms = normalizeExistingSymptoms(existingSymptoms);
+    const cleanPatientMessage = cleanString(patientMessage);
+    const messageContext = getPatientMessageContext(normalizedConversation, cleanPatientMessage);
+    const extractedSymptoms = preserveOriginalDeterministicEvidence(
+        augmentWithDeterministicSymptoms({ patientMessage: cleanPatientMessage, symptoms: [],
+            messageId: messageContext.messageId, timestamp: messageContext.timestamp }),
+        cleanPatientMessage, cleanPatientMessage
+    );
+    const symptoms = mergeSymptoms(normalizedSymptoms, extractedSymptoms);
+    const safety = evaluateImmediateCriticalSafety({ vitals, symptoms });
+    if (!safety.active) return null;
+    const selectedLanguage = cleanString(language) || cleanString(patient?.language) || "English";
+    const primary = safety.primaryRule;
+    const english = `Emergency safety trigger detected: ${primary.id} — ${primary.reason} Immediate assessment by a qualified healthcare professional is required. This is not a diagnosis.`;
+    const gujarati = `તાત્કાલિક સલામતી ચેતવણી મળી છે: ${primary.id} — ${primary.reason} લાયક આરોગ્ય વ્યવસાયી દ્વારા તાત્કાલિક તપાસ જરૂરી છે. આ નિદાન નથી.`;
+    return {
+        detectedLanguage: selectedLanguage, responseLanguage: selectedLanguage,
+        assistantMessage: selectedLanguage.toLowerCase() === "gujarati" ? gujarati : english,
+        assistantMessageEnglish: english, questionKey: null, questionType: null,
+        patientReplyEnglish: cleanPatientMessage, symptoms, answeredInformation: [],
+        conversationComplete: false, safetyInterrupted: true,
+        interruptionReason: "critical_safety_trigger", safety,
+        completion: { conversationComplete: false, safetyInterrupted: true },
+        redFlags: criticalRedFlagProjection(safety), requiresNurseReview: true, unmappedFindings: [],
+        metadata: { model: null, processingTimeMs: 0, source: "deterministic-critical-interruption",
+            provider: "deterministic", schemaVersion: null, fallbackUsed: false, language: selectedLanguage,
+            detectedLanguage: selectedLanguage, responseLanguage: selectedLanguage },
+    };
+}
+
+function patientEvidenceClauses(patientMessage) {
+    return cleanString(patientMessage)
+        .split(/(?:[.!?।…]+|\s+(?:અને|પણ|પરંતુ|and|but)\s+)/iu)
+        .map((clause) => clause.trim())
+        .filter(Boolean);
+}
+
+function validateV3InlineDuration(patientText) {
+    const validated = validateFieldAnswer({ field: "duration", patientText });
+    if (validated.valid) return validated;
+    return /(?:^|\s)કાલથી(?:\s|$)/u.test(normalizeClinicalText(patientText))
+        ? { valid: true, value: "since yesterday" }
+        : validated;
+}
+
+function preserveGroundedInlineDurations(interpretation, patientMessage) {
+    if (interpretation.schemaVersion !== 3) return interpretation;
+    const clauses = patientEvidenceClauses(patientMessage);
+    const assertions = interpretation.symptomAssertions.map((assertion) => {
+        if (assertion.status !== "present" || assertion.duration) return assertion;
+        const normalizedEvidence = normalizeClinicalText(assertion.evidenceText);
+        const clause = clauses.find((candidate) => {
+            const normalizedClause = normalizeClinicalText(candidate);
+            return normalizedEvidence &&
+                (normalizedClause.includes(normalizedEvidence) || normalizedEvidence.includes(normalizedClause));
+        });
+        if (!clause) return assertion;
+        const duration = validateV3InlineDuration(clause);
+        if (!duration.valid) return assertion;
+        return { ...assertion, duration: duration.value, evidenceText: clause };
+    });
+    return { ...interpretation, symptomAssertions: assertions };
+}
+
 export async function generateDevelopmentInterpreterTurn(input, {
     interpreterCall = runValidatedConversationInterpreter,
     fallbackGenerator = generateConversationTurn,
@@ -1758,6 +1842,15 @@ export async function generateDevelopmentInterpreterTurn(input, {
             normalizedConversation,
             cleanPatientMessage
         );
+        const criticalInterruption = createImmediateCriticalInterruption({
+            patient: safePatient,
+            vitals: safeVitals,
+            conversation: normalizedConversation,
+            existingSymptoms: normalizedSymptoms,
+            patientMessage: cleanPatientMessage,
+            language: selectedLanguage,
+        });
+        if (criticalInterruption) return criticalInterruption;
         const historicalEcho = exactHistoricalQuestionEcho(cleanPatientMessage, normalizedConversation);
         if (historicalEcho) {
             return deterministicHistoricalEchoTurn({
@@ -1799,7 +1892,10 @@ export async function generateDevelopmentInterpreterTurn(input, {
             provider,
             schemaVersion: 3,
         });
-        const interpretation = interpreterResult.interpretation;
+        const interpretation = preserveGroundedInlineDurations(
+            interpreterResult.interpretation,
+            cleanPatientMessage
+        );
         if (interpretation.schemaVersion !== 3) {
             assertInterpreterTurnConsistency(interpretation, normalizedSymptoms);
         }
@@ -2003,6 +2099,15 @@ export async function createConversationFallback({
             normalizedConversation,
             cleanString(patientMessage)
         );
+    const criticalInterruption = createImmediateCriticalInterruption({
+        patient: safePatient,
+        vitals: safeVitals,
+        conversation: normalizedConversation,
+        existingSymptoms,
+        patientMessage,
+        language,
+    });
+    if (criticalInterruption) return criticalInterruption;
     const echoAnalysis = analyzeQuestionEcho({
         patientMessage,
         conversation: normalizedConversation,

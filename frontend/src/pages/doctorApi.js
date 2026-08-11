@@ -1,11 +1,11 @@
-import { apiUrl } from "../config/api";
+import { apiRequest } from "../services/apiClient";
 
 export async function submitDoctorReview({
   assessmentId,
   doctorReview,
 }) {
-  const response = await fetch(
-    apiUrl("/api/doctor-review"),
+  const response = await apiRequest(
+    "/api/doctor-review",
     {
       method: "POST",
       headers: {

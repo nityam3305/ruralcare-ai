@@ -5,25 +5,20 @@ import { fileURLToPath } from "url";
 const currentFile = fileURLToPath(import.meta.url);
 const currentDirectory = path.dirname(currentFile);
 
-const DATA_DIRECTORY = path.resolve(
-  currentDirectory,
-  "../data"
-);
-
-const DATA_FILE = path.join(
-  DATA_DIRECTORY,
-  "assessments.json"
-);
-
-const BACKUP_FILE = path.join(
-  DATA_DIRECTORY,
-  "assessments.backup.json"
-);
-
-const TEMP_FILE = path.join(
-  DATA_DIRECTORY,
-  "assessments.tmp.json"
-);
+function storagePaths() {
+  const configured = typeof process.env.RURALCARE_ASSESSMENT_DATA_FILE === "string"
+    ? process.env.RURALCARE_ASSESSMENT_DATA_FILE.trim() : "";
+  const dataFile = configured || path.resolve(currentDirectory, "../data/assessments.json");
+  const directory = path.dirname(dataFile);
+  const extension = path.extname(dataFile) || ".json";
+  const base = path.basename(dataFile, extension);
+  return {
+    directory,
+    dataFile,
+    backupFile: path.join(directory, `${base}.backup${extension}`),
+    tempFile: path.join(directory, `${base}.tmp${extension}`),
+  };
+}
 
 /*
   All mutations are chained through this queue.
@@ -32,6 +27,30 @@ const TEMP_FILE = path.join(
   the same old data and overwriting one another.
 */
 let writeQueue = Promise.resolve();
+
+function cleanId(value) {
+  return typeof value === "string" ? value.trim() : "";
+}
+
+function legacyHospitalId() {
+  const configured = cleanId(process.env.RURALCARE_LEGACY_ASSESSMENT_HOSPITAL_ID);
+  return configured || (process.env.NODE_ENV === "production" ? "" : "demo-hospital");
+}
+
+function recordHospitalId(record) {
+  return cleanId(record?.hospitalId) || legacyHospitalId();
+}
+
+export function assessmentBelongsToHospital(record, hospitalId) {
+  const scopedHospitalId = cleanId(hospitalId);
+  return Boolean(scopedHospitalId) && recordHospitalId(record) === scopedHospitalId;
+}
+
+function requireHospitalId(value) {
+  const hospitalId = cleanId(value);
+  if (!hospitalId) throw new Error("Hospital scope is required.");
+  return hospitalId;
+}
 
 function normalizeLimit(value) {
   const numericValue = Number(value);
@@ -53,15 +72,16 @@ function normalizeText(value) {
 }
 
 async function ensureStorage() {
-  await fs.mkdir(DATA_DIRECTORY, {
+  const { directory, dataFile } = storagePaths();
+  await fs.mkdir(directory, {
     recursive: true,
   });
 
   try {
-    await fs.access(DATA_FILE);
+    await fs.access(dataFile);
   } catch {
     await fs.writeFile(
-      DATA_FILE,
+      dataFile,
       "[]",
       "utf8"
     );
@@ -86,10 +106,11 @@ async function parseAssessmentFile(filePath) {
 }
 
 async function restoreFromBackup() {
+  const { backupFile } = storagePaths();
   try {
     const backupRecords =
       await parseAssessmentFile(
-        BACKUP_FILE
+        backupFile
       );
 
     await atomicWrite(
@@ -110,11 +131,12 @@ async function restoreFromBackup() {
 }
 
 async function readDatabase() {
+  const { directory, dataFile } = storagePaths();
   await ensureStorage();
 
   try {
     return await parseAssessmentFile(
-      DATA_FILE
+      dataFile
     );
   } catch (error) {
     console.error(
@@ -134,13 +156,13 @@ async function readDatabase() {
       Rename it so it can still be inspected later.
     */
     const corruptedFile = path.join(
-      DATA_DIRECTORY,
+      directory,
       `assessments.corrupt-${Date.now()}.json`
     );
 
     try {
       await fs.rename(
-        DATA_FILE,
+        dataFile,
         corruptedFile
       );
     } catch {
@@ -148,7 +170,7 @@ async function readDatabase() {
     }
 
     await fs.writeFile(
-      DATA_FILE,
+      dataFile,
       "[]",
       "utf8"
     );
@@ -168,6 +190,7 @@ async function atomicWrite(
   } = {}
 ) {
   await ensureStorage();
+  const { dataFile, backupFile, tempFile } = storagePaths();
 
   const serialized = JSON.stringify(
     records,
@@ -181,8 +204,8 @@ async function atomicWrite(
   if (createBackup) {
     try {
       await fs.copyFile(
-        DATA_FILE,
-        BACKUP_FILE
+        dataFile,
+        backupFile
       );
     } catch {
       // The primary file may not exist yet.
@@ -194,14 +217,14 @@ async function atomicWrite(
     The final rename is atomic on normal local filesystems.
   */
   await fs.writeFile(
-    TEMP_FILE,
+    tempFile,
     serialized,
     "utf8"
   );
 
   await fs.rename(
-    TEMP_FILE,
-    DATA_FILE
+    tempFile,
+    dataFile
   );
 }
 
@@ -237,6 +260,7 @@ export async function saveAssessment(
       "Assessment ID is required before persistence."
     );
   }
+  requireHospitalId(assessment.hospitalId);
 
   return queueMutation(async () => {
     const records =
@@ -254,6 +278,9 @@ export async function saveAssessment(
       record instead of creating an accidental duplicate.
     */
     if (existingIndex >= 0) {
+      if (!assessmentBelongsToHospital(records[existingIndex], assessment.hospitalId)) {
+        throw new Error("Assessment ownership conflict.");
+      }
       records[existingIndex] =
         assessment;
     } else {
@@ -270,7 +297,9 @@ export async function getAssessments({
   limit = 100,
   priority,
   search,
+  hospitalId,
 } = {}) {
+  const scopedHospitalId = requireHospitalId(hospitalId);
   const records =
     await readDatabase();
 
@@ -280,8 +309,9 @@ export async function getAssessments({
   const normalizedSearch =
     normalizeText(search);
 
-  let filteredRecords =
-    [...records];
+  let filteredRecords = records.filter(
+    (record) => assessmentBelongsToHospital(record, scopedHospitalId)
+  );
 
   if (normalizedPriority) {
     filteredRecords =
@@ -348,8 +378,10 @@ export async function getAssessments({
 }
 
 export async function getAssessmentById(
-  assessmentId
+  assessmentId,
+  { hospitalId } = {}
 ) {
+  const scopedHospitalId = requireHospitalId(hospitalId);
   const normalizedId =
     String(assessmentId ?? "").trim();
 
@@ -363,15 +395,17 @@ export async function getAssessmentById(
   return (
     records.find(
       (record) =>
-        record.assessmentId ===
-        normalizedId
+        record.assessmentId === normalizedId &&
+        assessmentBelongsToHospital(record, scopedHospitalId)
     ) || null
   );
 }
 
 export async function deleteAssessment(
-  assessmentId
+  assessmentId,
+  { hospitalId } = {}
 ) {
+  const scopedHospitalId = requireHospitalId(hospitalId);
   const normalizedId =
     String(assessmentId ?? "").trim();
 
@@ -380,14 +414,14 @@ export async function deleteAssessment(
   }
 
   return queueMutation(async () => {
-    const records =
+      const records =
       await readDatabase();
 
     const filteredRecords =
       records.filter(
         (record) =>
-          record.assessmentId !==
-          normalizedId
+          record.assessmentId !== normalizedId ||
+          !assessmentBelongsToHospital(record, scopedHospitalId)
       );
 
     if (
@@ -413,9 +447,14 @@ export async function clearAssessments() {
   });
 }
 
-export async function getAssessmentStatistics() {
+export async function getAssessmentStatistics({ hospitalId } = {}) {
+  const scopedHospitalId = requireHospitalId(hospitalId);
   const records =
     await readDatabase();
+
+  const scopedRecords = records.filter(
+    (record) => assessmentBelongsToHospital(record, scopedHospitalId)
+  );
 
   const today =
     new Date()
@@ -423,7 +462,7 @@ export async function getAssessmentStatistics() {
       .slice(0, 10);
 
   const todayRecords =
-    records.filter((record) =>
+    scopedRecords.filter((record) =>
       String(
         record?.createdAt || ""
       ).startsWith(today)
@@ -518,7 +557,7 @@ export async function getAssessmentStatistics() {
 
   return {
     totalAssessments:
-      records.length,
+      scopedRecords.length,
 
     assessmentsToday:
       todayCount,

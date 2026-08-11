@@ -1,6 +1,4 @@
-import {
-  apiUrl,
-} from "../config/api.js";
+import { apiRequest } from "./apiClient.js";
 
 async function readJsonResponse(
   response
@@ -20,8 +18,8 @@ export async function sendConversationTurn({
   conversation,
   existingSymptoms,
 }) {
-  const response = await fetch(
-    apiUrl("/api/conversation/turn"),
+  const response = await apiRequest(
+    "/api/conversation/turn",
     {
       method: "POST",
 

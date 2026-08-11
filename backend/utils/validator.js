@@ -188,6 +188,19 @@ function validateVitals(vitals, errors) {
   }
 }
 
+function validateRecordedVitals(vitals, errors) {
+  if (!vitals || typeof vitals !== "object" || Array.isArray(vitals)) {
+    errors.push("Vital signs are required.");
+    return;
+  }
+  for (const field of ["temperature", "heartRate", "systolic", "diastolic", "oxygen", "respiratoryRate"]) {
+    if (!isEmpty(vitals[field])) validateNumber(field, vitals[field], errors);
+  }
+  if (!isEmpty(vitals.systolic) && !isEmpty(vitals.diastolic) && Number(vitals.systolic) <= Number(vitals.diastolic)) {
+    errors.push("Systolic blood pressure must be greater than diastolic blood pressure.");
+  }
+}
+
 function validateSymptoms(symptoms, errors) {
   if (!Array.isArray(symptoms)) {
     errors.push(
@@ -285,4 +298,19 @@ export function validateAssessment(
     valid: errors.length === 0,
     errors,
   };
+}
+
+export function validateEmergencyAssessment(data = {}) {
+  const errors = [];
+  if (!data || typeof data !== "object" || Array.isArray(data)) {
+    return { valid: false, errors: ["Assessment body must be a JSON object."] };
+  }
+  validatePatient(data.patient, errors);
+  validateRecordedVitals(data.vitals, errors);
+  if (data.symptoms !== undefined && !Array.isArray(data.symptoms)) {
+    errors.push("Symptoms must be provided as an array.");
+  } else if (Array.isArray(data.symptoms) && data.symptoms.length > 0) {
+    validateSymptoms(data.symptoms, errors);
+  }
+  return { valid: errors.length === 0, errors };
 }

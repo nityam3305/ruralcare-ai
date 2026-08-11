@@ -12,7 +12,7 @@ const router = express.Router();
 router.get("/", async (req, res, next) => {
   try {
     const statistics =
-      await getAssessmentStatistics();
+      await getAssessmentStatistics({ hospitalId: req.auth.hospitalId });
 
     return res.status(200).json({
       success: true,

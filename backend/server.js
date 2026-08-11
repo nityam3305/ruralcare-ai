@@ -10,6 +10,7 @@ import {
 } from "./config/constants.js";
 
 import assessmentRouter from "./routes/assessments.js";
+import authRouter from "./routes/auth.js";
 import clinicalRouter from "./routes/clinical.js";
 import conversationRouter from "./routes/conversation.js";
 import doctorReviewRouter from "./routes/doctorReview.js";
@@ -26,6 +27,8 @@ import {
 import {
   requestContext,
 } from "./middleware/requestContext.js";
+import { requireAuth, requireRoles } from "./middleware/authorization.js";
+import { assertProductionAuthenticationConfiguration } from "./services/authService.js";
 
 const app = express();
 
@@ -52,6 +55,7 @@ app.use(
     allowedHeaders: [
       "Content-Type",
       "X-Request-ID",
+      "Authorization",
     ],
 
     exposedHeaders: [
@@ -137,32 +141,49 @@ app.use(
 );
 
 app.use(
+  "/api/auth",
+  authRouter
+);
+
+app.use(
   "/api/conversation",
+  requireAuth,
+  requireRoles("nurse"),
   conversationRouter
 );
 
 app.use(
   "/api/clinical-reasoning",
+  requireAuth,
+  requireRoles("nurse"),
   clinicalRouter
 );
 
 app.use(
   "/api/doctor-review",
+  requireAuth,
+  requireRoles("doctor"),
   doctorReviewRouter
 );
 
 app.use(
   "/api/queue",
+  requireAuth,
+  requireRoles("nurse", "doctor", "hospital_admin"),
   queueRouter
 );
 
 app.use(
   "/api/assessments",
+  requireAuth,
+  requireRoles("nurse", "doctor", "hospital_admin"),
   assessmentRouter
 );
 
 app.use(
   "/api/statistics",
+  requireAuth,
+  requireRoles("nurse", "doctor", "hospital_admin"),
   statisticsRouter
 );
 
@@ -174,7 +195,11 @@ app.use(
   errorHandler
 );
 
-app.listen(
+export { app };
+
+if (process.env.RURALCARE_DISABLE_SERVER_LISTEN !== "true") {
+  assertProductionAuthenticationConfiguration();
+  app.listen(
   SERVER_CONFIG.port,
   () => {
     console.log("");
@@ -214,4 +239,5 @@ app.listen(
       `Statistics: http://localhost:${SERVER_CONFIG.port}/api/statistics`
     );
   }
-);
+  );
+}

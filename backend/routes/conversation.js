@@ -249,7 +249,13 @@ router.post(
       const developmentInterpreterEnabled =
         CONVERSATIONAL_INTERPRETER_DEVELOPMENT_CONFIG.enabled;
 
-      const result = offlineInterpreterEnabled
+      const injectedTurnGenerator = req.app?.locals?.conversationTurnGenerator;
+      const result = injectedTurnGenerator
+        ? await injectedTurnGenerator(input, {
+            offlineInterpreterEnabled,
+            developmentInterpreterEnabled,
+          })
+        : offlineInterpreterEnabled
         ? await generateDevelopmentInterpreterTurn(input, {
             timeoutMs: CONVERSATIONAL_INTERPRETER_OFFLINE_CONFIG.timeoutMs,
             provider: "ollama",
