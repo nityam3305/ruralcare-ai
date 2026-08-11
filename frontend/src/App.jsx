@@ -17,6 +17,7 @@ import NurseVerification from "./pages/NurseVerification";
 import TriageResult from "./pages/TriageResult";
 import SymptomChat from "./pages/SymptomChat";
 import DoctorReview from "./pages/DoctorReview";
+import CompletedAssessments from "./pages/CompletedAssessments";
 
 function App() {
   return (
@@ -86,6 +87,10 @@ function App() {
 
       <Route element={<ProtectedRoute allowedRoles={["doctor"]} />}>
         <Route path="/doctor-review" element={<DoctorReview />} />
+      </Route>
+
+      <Route element={<ProtectedRoute allowedRoles={["doctor", "hospital_admin"]} />}>
+        <Route path="/completed-assessments" element={<CompletedAssessments />} />
       </Route>
 
       <Route

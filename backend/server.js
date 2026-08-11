@@ -12,6 +12,7 @@ import {
 import assessmentRouter from "./routes/assessments.js";
 import authRouter from "./routes/auth.js";
 import clinicalRouter from "./routes/clinical.js";
+import completedAssessmentsRouter from "./routes/completedAssessments.js";
 import conversationRouter from "./routes/conversation.js";
 import doctorReviewRouter from "./routes/doctorReview.js";
 import healthRouter from "./routes/health.js";
@@ -178,6 +179,13 @@ app.use(
   requireAuth,
   requireRoles("nurse", "doctor", "hospital_admin"),
   assessmentRouter
+);
+
+app.use(
+  "/api/completed-assessments",
+  requireAuth,
+  requireRoles("doctor", "hospital_admin"),
+  completedAssessmentsRouter
 );
 
 app.use(

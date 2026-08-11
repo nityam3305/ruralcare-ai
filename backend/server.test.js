@@ -10,7 +10,10 @@ const originalRecord = {
   assessmentId: "assessment-a", hospitalId: "hospital-a", createdByStaffId: "nurse-a",
   patient: { patientName: "Test Patient", age: 30, gender: "female", language: "Gujarati" },
   vitals: { temperature: 37, heartRate: 80, systolic: 120, diastolic: 80, oxygen: 98, respiratoryRate: 18 },
-  symptoms: [{ name: "fever", confidence: "reported" }], triageResult: { priority: "Low", reasons: ["Test"] },
+  symptoms: [{ id: "fever", name: "fever", present: true, confidence: "reported", evidence: { originalText: "fixture evidence", source: "test" }, assertionHistory: [{ originalText: "fixture evidence", source: "test" }] }],
+  conversation: [{ role: "patient", originalText: "fixture conversation" }],
+  unmappedFindings: [{ originalText: "fixture review finding", reviewOnly: true }],
+  triageResult: { priority: "Low", reasons: ["Test"], triggeredRules: [{ id: "TEST_RULE", reason: "Test" }] },
   preservedField: { exact: true }, createdAt: "2026-01-01T00:00:00.000Z",
 };
 await fs.writeFile(assessmentFile, JSON.stringify([
@@ -227,6 +230,39 @@ test("doctor review uses authenticated identity and preserves existing fields", 
   assert.equal(detail.assessment.doctorReview.doctorName, "Doctor A");
   assert.equal(detail.assessment.doctorReview.doctorStaffId, "doctor-a");
   assert.equal(detail.assessment.doctorReview.hospitalId, "hospital-a");
+});
+
+test("completed history is doctor/admin read-only, hospital scoped, compact, and completed reviews are immutable", async () => {
+  const doctorResponse = await request("/api/completed-assessments?limit=10&search=Test", { token: tokens["doctor-a"] });
+  assert.equal(doctorResponse.status, 200);
+  const doctorHistory = await doctorResponse.json();
+  assert.equal(doctorHistory.assessments.some(({ assessmentId }) => assessmentId === "assessment-a"), true);
+  const summary = doctorHistory.assessments.find(({ assessmentId }) => assessmentId === "assessment-a");
+  assert.equal(summary.workflowStatus, "completed");
+  assert.equal(summary.disposition, "Home Care");
+  assert.equal(Object.hasOwn(summary, "vitals"), false);
+  const fullDetail = await (await request("/api/assessments/assessment-a", { token: tokens["admin-a"] })).json();
+  assert.equal(fullDetail.assessment.vitals.oxygen, 98);
+  assert.equal(fullDetail.assessment.symptoms[0].evidence.originalText, "fixture evidence");
+  assert.equal(fullDetail.assessment.symptoms[0].assertionHistory.length, 1);
+  assert.equal(fullDetail.assessment.conversation.length, 1);
+  assert.equal(fullDetail.assessment.unmappedFindings.length, 1);
+  assert.equal(fullDetail.assessment.triageResult.triggeredRules[0].id, "TEST_RULE");
+  assert.equal((await request("/api/completed-assessments", { token: tokens["admin-a"] })).status, 200);
+  assert.equal((await request("/api/completed-assessments", { token: tokens["nurse-a"] })).status, 403);
+  const otherHospital = await (await request("/api/completed-assessments", { token: tokens["doctor-b"] })).json();
+  assert.equal(otherHospital.assessments.some(({ assessmentId }) => assessmentId === "assessment-a"), false);
+
+  const before = await (await request("/api/assessments/assessment-a", { token: tokens["doctor-a"] })).json();
+  const conflict = await request("/api/doctor-review", { token: tokens["doctor-a"], method: "POST", body: {
+    assessmentId: "assessment-a",
+    doctorReview: { priorityDecision: "overridden", finalPriority: "Critical", overrideReason: "replace", disposition: "Emergency Transfer" },
+  } });
+  assert.equal(conflict.status, 409);
+  const after = await (await request("/api/assessments/assessment-a", { token: tokens["doctor-a"] })).json();
+  assert.deepEqual(after.assessment.doctorReview, before.assessment.doctorReview);
+  assert.equal(after.assessment.completedAt, before.assessment.completedAt);
+  assert.equal(after.assessment.finalClinicalPriority, before.assessment.finalClinicalPriority);
 });
 
 test("hospital boundaries cover queue, list, detail, explanation and review", async () => {

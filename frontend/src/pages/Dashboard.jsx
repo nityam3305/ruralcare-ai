@@ -30,7 +30,7 @@ import {
 import { useNavigate } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
 import { apiRequest } from "../services/apiClient";
-import { roleDisplayName, staffDisplayName } from "../services/accessPolicy.js";
+import { canViewCompletedAssessments, roleDisplayName, staffDisplayName } from "../services/accessPolicy.js";
 
 const PRIORITY_ORDER = {
   Critical: 4,
@@ -683,6 +683,15 @@ function Dashboard() {
               <Plus className="h-4 w-4" />
 
               New Assessment
+            </button>}
+
+            {canViewCompletedAssessments(user?.role) && <button
+              type="button"
+              onClick={() => navigate("/completed-assessments")}
+              className="flex items-center justify-center gap-2 rounded-xl border border-blue-300 bg-blue-50 px-4 py-2.5 text-sm font-semibold text-blue-800 transition hover:bg-blue-100"
+            >
+              <ClipboardList className="h-4 w-4" />
+              Completed Assessments
             </button>}
 
             <button

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { dashboardPathForRole, hasAllowedRole, roleDisplayName, staffDisplayName, welcomePrimaryAction } from "./accessPolicy.js";
+import { canViewCompletedAssessments, dashboardPathForRole, hasAllowedRole, roleDisplayName, staffDisplayName, welcomePrimaryAction } from "./accessPolicy.js";
 
 test("role policy rejects missing and cross-role access", () => {
   assert.equal(hasAllowedRole(null, ["nurse"]), false);
@@ -30,4 +30,10 @@ test("only supported staff roles receive the dashboard", () => {
   assert.equal(dashboardPathForRole("hospital_admin"), "/dashboard");
   assert.equal(hasAllowedRole({ role: "hospital_admin" }, ["nurse", "doctor"]), false);
   assert.equal(hasAllowedRole({ role: "hospital_admin" }, ["hospital_admin"]), true);
+});
+
+test("completed assessment history is visible only to doctors and hospital administrators", () => {
+  assert.equal(canViewCompletedAssessments("doctor"), true);
+  assert.equal(canViewCompletedAssessments("hospital_admin"), true);
+  assert.equal(canViewCompletedAssessments("nurse"), false);
 });

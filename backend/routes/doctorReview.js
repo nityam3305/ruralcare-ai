@@ -2,7 +2,7 @@ import express from "express";
 
 import {
   getAssessmentById,
-  saveAssessment,
+  saveCompletedDoctorReview,
 } from "../services/auditService.js";
 
 import {
@@ -239,6 +239,17 @@ router.post(
           });
       }
 
+      if (
+        existingAssessment.workflowStatus === "completed" ||
+        existingAssessment.doctorReview?.reviewStatus === "completed"
+      ) {
+        return res.status(409).json({
+          success: false,
+          requestId: req.context?.requestId || null,
+          error: "This assessment already has a completed doctor review.",
+        });
+      }
+
       const input =
         req.body.doctorReview;
 
@@ -357,7 +368,7 @@ router.post(
         },
       };
 
-      await saveAssessment(
+      await saveCompletedDoctorReview(
         updatedAssessment
       );
 
@@ -388,6 +399,13 @@ router.post(
             SAFETY_NOTICE,
         });
     } catch (error) {
+      if (error?.code === "ASSESSMENT_ALREADY_COMPLETED") {
+        return res.status(409).json({
+          success: false,
+          requestId: req.context?.requestId || null,
+          error: "This assessment already has a completed doctor review.",
+        });
+      }
       next(error);
     }
   }

@@ -27,3 +27,7 @@ export function roleDisplayName(role) {
     [STAFF_ROLES.HOSPITAL_ADMIN]: "Hospital Administrator",
   }[role] || "Healthcare Worker";
 }
+
+export function canViewCompletedAssessments(role) {
+  return role === STAFF_ROLES.DOCTOR || role === STAFF_ROLES.HOSPITAL_ADMIN;
+}

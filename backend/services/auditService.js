@@ -581,3 +581,48 @@ export async function getAssessmentStatistics({ hospitalId } = {}) {
     },
   };
 }
+
+export async function saveCompletedDoctorReview(assessment) {
+  if (!assessment?.assessmentId) throw new Error("Assessment ID is required before persistence.");
+  const hospitalId = requireHospitalId(assessment.hospitalId);
+  return queueMutation(async () => {
+    const records = await readDatabase();
+    const index = records.findIndex((record) => record.assessmentId === assessment.assessmentId);
+    if (index < 0 || !assessmentBelongsToHospital(records[index], hospitalId)) return null;
+    if (isCompletedAssessment(records[index])) {
+      const error = new Error("Assessment already completed.");
+      error.code = "ASSESSMENT_ALREADY_COMPLETED";
+      throw error;
+    }
+    records[index] = assessment;
+    await atomicWrite(records);
+    return assessment;
+  });
+}
+
+export function isCompletedAssessment(record) {
+  return record?.workflowStatus === "completed" ||
+    record?.doctorReview?.reviewStatus === "completed";
+}
+
+function completionTimestamp(record) {
+  const value = record?.completedAt || record?.doctorReview?.reviewedAt || record?.createdAt || "";
+  const timestamp = new Date(value).getTime();
+  return Number.isFinite(timestamp) ? timestamp : 0;
+}
+
+export async function getCompletedAssessments({ limit = 100, search, hospitalId } = {}) {
+  const scopedHospitalId = requireHospitalId(hospitalId);
+  const normalizedSearch = normalizeText(search).slice(0, 100);
+  const records = await readDatabase();
+  return records
+    .filter((record) => assessmentBelongsToHospital(record, scopedHospitalId))
+    .filter(isCompletedAssessment)
+    .filter((record) => !normalizedSearch || [
+      record?.assessmentId,
+      record?.patient?.patientName,
+      record?.doctorReview?.disposition,
+    ].some((value) => normalizeText(value).includes(normalizedSearch)))
+    .sort((first, second) => completionTimestamp(second) - completionTimestamp(first))
+    .slice(0, normalizeLimit(limit));
+}
