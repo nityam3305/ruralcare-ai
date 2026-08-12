@@ -35,6 +35,14 @@ test("drafts retain raw initial complaint and provisional findings", () => {
   assert.equal(restored.findings[0].duration, null); assert.equal(restored.findings[0].verified, false);
 });
 
+test("drafts preserve valid conversation state and ignore corrupt state additively", () => {
+  const storage = memoryStorage(); const conversationState = { schemaVersion: 1, symptoms: { fever: { present: true } }, unresolvedQuestions: [], resolvedQuestions: [], lastQuestion: null };
+  saveAssessmentDraft(nurseA, { draftId: "state-draft-12345678", step: "clinical-assessment", assessment: { conversationState } }, storage);
+  assert.equal(loadAssessmentDraft(nurseA, storage).assessment.conversationState.symptoms.fever.present, true);
+  saveAssessmentDraft(nurseA, { draftId: "state-draft-87654321", step: "clinical-assessment", assessment: { conversationState: { schemaVersion: 99, symptoms: { fever: {} } } } }, storage);
+  assert.equal(loadAssessmentDraft(nurseA, storage).assessment.conversationState, null);
+});
+
 test("corrupt and invalid drafts are ignored safely", () => {
   const storage = memoryStorage();
   storage.setItem(draftStorageKey(nurseA), "not-json");

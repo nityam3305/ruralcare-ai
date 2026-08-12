@@ -3,6 +3,7 @@ import test from "node:test";
 
 import {
   createConversationFallback,
+  correctPresentPerfectTranslation,
   generateConversationTurn,
   generateDevelopmentInterpreterTurn,
 } from "./conversationService.js";
@@ -187,6 +188,42 @@ test("Gujarati corrections append evidence and update state in both directions",
   assert.equal(presentAgain.symptoms[0].correctionCount, 2);
 });
 
+test("later vomiting answers cannot reopen resolved headache fields", async () => {
+  const headache = {
+    id: "headache", name: "Headache", present: true, duration: "2 months", severity: "mild",
+    attributes: { suddenOnset: false }, onset: "gradual", progression: "stable",
+    confidence: 0.9, assertionHistory: [],
+  };
+  const diarrhea = {
+    id: "diarrhea", name: "Diarrhea", present: true, duration: "2 days", severity: null,
+    attributes: { frequency: 4, blood: false }, confidence: 0.9, assertionHistory: [],
+  };
+  let state = {
+    patientTurns: 0,
+    conversation: [{ role: "assistant", content: "Any new symptoms?", questionKey: "general:additionalSymptoms" }],
+    symptoms: [headache, diarrhea],
+  };
+
+  state = await transcriptTurn(state, "ha lohi ni ulti thay che ane jhaada pan che");
+  assert.equal(state.result.questionKey, "symptom:vomiting:duration");
+  state = await transcriptTurn(state, "2 days");
+  assert.equal(state.result.questionKey, "symptom:vomiting:frequency");
+  state = await transcriptTurn(state, "3 times");
+  assert.equal(state.result.questionKey, "symptom:vomiting:blood");
+  state = await transcriptTurn(state, "yes");
+
+  const retainedHeadache = symptomById(state, "headache");
+  assert.equal(retainedHeadache.duration, "2 months");
+  assert.equal(retainedHeadache.severity, "mild");
+  assert.equal(retainedHeadache.attributes.suddenOnset, false);
+  assert.equal(retainedHeadache.onset, "gradual");
+  assert.equal(retainedHeadache.progression, "stable");
+  assert.equal(symptomById(state, "vomiting").attributes.frequency, 3);
+  assert.equal(symptomById(state, "vomiting").attributes.blood, true);
+  assert.notEqual(state.result.questionKey, "symptom:headache:severity");
+  assert.notEqual(state.result.questionKey, "symptom:headache:suddenOnset");
+});
+
 async function transcriptTurn(state, content) {
   const messageId = `patient-${state.patientTurns + 1}`;
   const patientMessage = { role: "patient", content, id: messageId, timestamp: `2026-08-05T10:0${state.patientTurns}:00.000Z` };
@@ -213,7 +250,7 @@ async function transcriptTurn(state, content) {
   };
 }
 
-async function productionTranscriptTurn(state, content) {
+async function productionTranscriptTurn(state, content, providerGenerator = null) {
   const patientMessage = {
     role: "patient",
     content,
@@ -229,11 +266,11 @@ async function productionTranscriptTurn(state, content) {
     existingSymptoms: state.symptoms,
     vitals: {},
   }, {
-    providerGenerator: async () => {
+    providerGenerator: providerGenerator || (async () => {
       const error = new Error("deterministic Phase 3A test provider unavailable");
       error.providerErrors = { test: "unavailable" };
       throw error;
-    },
+    }),
   });
   const assistant = {
     role: "assistant",
@@ -274,6 +311,242 @@ test("Phase 3A production entry accepts vomiting frequency as bare 2", async () 
   state = await productionTranscriptTurn(state, "નથી");
   assert.equal(symptomById(state, "vomiting")?.attributes.blood, false);
   assert.equal(state.result.questionKey, "general:additionalSymptoms");
+});
+
+test("production entry resolves Romanized fever duration and severity without reopening duration", async () => {
+  for (const severity of ["vadhare", "vadhaare"]) {
+    let state = phase3aState();
+    state = await productionTranscriptTurn(state, "mane fever che bau time thi");
+    assert.equal(symptomById(state, "fever")?.present, true);
+    assert.equal(state.result.questionKey, "symptom:fever:duration");
+    state = await productionTranscriptTurn(state, "2-3 divas");
+    assert.equal(symptomById(state, "fever")?.duration, "2-3 days");
+    assert.equal(state.result.questionKey, "symptom:fever:severity");
+    state = await productionTranscriptTurn(state, severity);
+    assert.equal(symptomById(state, "fever")?.duration, "2-3 days");
+    assert.equal(symptomById(state, "fever")?.severity, "severe");
+    assert.notEqual(state.result.questionKey, "symptom:fever:duration");
+    assert.equal(state.symptoms.filter(({ id }) => id === "fever").length, 1);
+  }
+});
+
+test("invalid Romanized severity repair preserves resolved fever duration", async () => {
+  let state = phase3aState();
+  state = await productionTranscriptTurn(state, "mane fever che bau time thi");
+  state = await productionTranscriptTurn(state, "be tran divas");
+  assert.equal(symptomById(state, "fever")?.duration, "2-3 days");
+  assert.equal(state.result.questionKey, "symptom:fever:severity");
+  state = await productionTranscriptTurn(state, "samaj nathi");
+  assert.equal(symptomById(state, "fever")?.duration, "2-3 days");
+  assert.equal(symptomById(state, "fever")?.severity, null);
+  assert.equal(state.result.questionKey, "symptom:fever:severity");
+});
+
+test("production entry accepts contextual diarrhea frequency on the first attempt", async () => {
+  for (const [answer, expected] of [["6 vaar", 6],
+    ["4-5 vaar", { type: "range", min: 4, max: 5, unit: "times_per_day" }],
+    ["5 thi 6 vaar", { type: "range", min: 5, max: 6, unit: "times_per_day" }]]) {
+    let state = phase3aState();
+    state = await productionTranscriptTurn(state, "ha jhada che");
+    assert.equal(symptomById(state, "diarrhea")?.present, true);
+    assert.equal(state.result.questionKey, "symptom:diarrhea:duration");
+    state = await productionTranscriptTurn(state, "2 divas thi");
+    assert.equal(symptomById(state, "diarrhea")?.duration, "2 days");
+    assert.equal(state.result.questionKey, "symptom:diarrhea:frequency");
+    state = await productionTranscriptTurn(state, answer);
+    assert.deepEqual(symptomById(state, "diarrhea")?.attributes.frequency, expected);
+    assert.notEqual(state.result.questionKey, "symptom:diarrhea:frequency");
+  }
+});
+
+test("ongoing present findings correct past-only deterministic display meaning", () => {
+  assert.equal(correctPresentPerfectTranslation({
+    translation: "I had a fever for a long time",
+    patientText: "mane fever che bau time thi",
+    symptoms: [{ id: "fever", present: true }],
+  }), "I have had a fever for a long time.");
+  assert.equal(correctPresentPerfectTranslation({
+    translation: "I had a fever for a long time",
+    patientText: "fever was present for a long time",
+    symptoms: [{ id: "fever", present: false }],
+  }), "I had a fever for a long time");
+});
+
+test("exact multilingual contextual flow advances monotonically through two new symptoms", async () => {
+  let state = phase3aState();
+  state = await productionTranscriptTurn(state, "mane fever che bau time thi");
+  assert.equal(state.result.questionKey, "symptom:fever:duration");
+  state = await productionTranscriptTurn(state, "3 divas thi");
+  assert.equal(symptomById(state, "fever")?.duration, "3 days");
+  assert.equal(state.result.questionKey, "symptom:fever:severity");
+  state = await productionTranscriptTurn(state, "thodo");
+  assert.equal(symptomById(state, "fever")?.severity, "mild");
+  assert.equal(state.result.questionKey, "general:additionalSymptoms");
+  state = await productionTranscriptTurn(state, "ha jhada che ane pet ma dukhe che", async () => ({
+    provider: "mock-groq", model: "mock-semantic", text: JSON.stringify({
+      detectedLanguage: "Romanized Gujarati",
+      patientReplyEnglish: "Yes, I have diarrhea and abdominal pain.",
+      symptoms: [
+        { id: "diarrhea", present: true, duration: null, severity: null, confidence: 0.97, attributes: {} },
+        { id: "abdominalPain", present: true, duration: null, severity: null, confidence: 0.96, attributes: {} },
+      ], answeredInformation: [], conversationComplete: false, confidence: 0.96,
+    }),
+  }));
+  assert.equal(symptomById(state, "diarrhea")?.present, true);
+  assert.equal(symptomById(state, "abdominalPain")?.present, true);
+  assert.equal(state.result.questionKey, "symptom:diarrhea:duration");
+  state = await productionTranscriptTurn(state, "3 divas thi");
+  assert.equal(symptomById(state, "diarrhea")?.duration, "3 days");
+  assert.equal(state.result.questionKey, "symptom:diarrhea:frequency");
+  state = await productionTranscriptTurn(state, "5 thi 6 vaar");
+  assert.deepEqual(symptomById(state, "diarrhea")?.attributes.frequency,
+    { type: "range", min: 5, max: 6, unit: "times_per_day" });
+  assert.notEqual(state.result.questionKey, "symptom:diarrhea:duration");
+  assert.notEqual(state.result.questionKey, "symptom:diarrhea:frequency");
+  assert.equal(state.result.questionKey, "symptom:diarrhea:blood");
+  state = await productionTranscriptTurn(state, "ha");
+  assert.equal(symptomById(state, "diarrhea")?.attributes.blood, true);
+  assert.deepEqual(symptomById(state, "diarrhea")?.attributes.frequency,
+    { type: "range", min: 5, max: 6, unit: "times_per_day" });
+  assert.notEqual(state.result.questionKey, "symptom:diarrhea:frequency");
+  assert.notEqual(state.result.questionKey, "symptom:diarrhea:blood");
+  for (let guard = 0; state.result.questionKey !== "general:additionalSymptoms" && guard < 6; guard += 1) {
+    const field = state.result.questionKey?.split(":").at(-1);
+    state = await productionTranscriptTurn(state, field === "duration" ? "2 days" : "mild");
+  }
+  assert.equal(state.result.questionKey, "general:additionalSymptoms");
+  state = await productionTranscriptTurn(state, "na");
+  assert.equal(state.result.conversationComplete, true);
+  assert.equal(state.result.questionKey, null);
+  assert.equal(symptomById(state, "diarrhea")?.attributes.blood, true);
+  assert.deepEqual(symptomById(state, "diarrhea")?.attributes.frequency,
+    { type: "range", min: 5, max: 6, unit: "times_per_day" });
+});
+
+test("free-form severity reaches provider-first interpretation after bounded duration clarification", async () => {
+  let state = phase3aState();
+  state = await productionTranscriptTurn(state, "mane headache che");
+  assert.equal(state.result.questionKey, "symptom:headache:duration");
+
+  let vagueProviderCalls = 0;
+  state = await productionTranscriptTurn(state, "exact samay yaad nathi", async () => {
+    vagueProviderCalls += 1;
+    return { provider: "mock-groq", model: "semantic-test",
+      text: JSON.stringify({ recognized: false, value: null, confidence: 0 }) };
+  });
+  assert.equal(vagueProviderCalls, 1);
+  assert.equal(state.result.questionKey, "symptom:headache:duration");
+
+  state = await productionTranscriptTurn(state, "2 months");
+  assert.equal(symptomById(state, "headache")?.duration, "2 months");
+  assert.equal(state.result.questionKey, "symptom:headache:severity");
+
+  let severityProviderCalls = 0;
+  state = await productionTranscriptTurn(state, "sakhat", async ({ prompt }) => {
+    severityProviderCalls += 1;
+    assert.match(prompt, /symptom:headache:severity/);
+    assert.match(prompt, /Headache/);
+    assert.match(prompt, /Romanized|Gujarati/);
+    return { provider: "mock-groq", model: "semantic-test",
+      text: JSON.stringify({ recognized: true, value: "severe", confidence: 0.94 }) };
+  });
+  assert.equal(severityProviderCalls, 1);
+  assert.equal(symptomById(state, "headache")?.severity, "severe");
+  assert.notEqual(state.result.questionKey, "symptom:headache:severity");
+  assert.equal(state.result.metadata.contextualInterpretation.interpretationSource, "provider");
+  assert.equal(state.result.metadata.contextualInterpretation.providerAttempted, true);
+  assert.equal(state.result.metadata.contextualInterpretation.providerSucceeded, true);
+  assert.equal(state.result.metadata.contextualInterpretation.providerFailureCategory, null);
+  assert.equal(state.result.metadata.contextualInterpretation.provider, "mock-groq");
+  assert.equal(state.result.metadata.contextualInterpretation.model, "semantic-test");
+});
+
+test("contextual provider failure is classified safely without hiding deterministic fallback", async () => {
+  const result = await generateConversationTurn({
+    patient: { language: "English" }, language: "English", patientMessage: "unseen intensity wording",
+    conversation: [{ role: "assistant", content: "Is the headache mild, moderate, or severe?",
+      questionKey: "symptom:headache:severity" }],
+    existingSymptoms: [{ id: "headache", name: "Headache", present: true, duration: "2 months", severity: null }],
+  }, { providerGenerator: async () => {
+    const error = new Error("All configured AI providers failed.");
+    error.providerErrors = { groq: "Request timed out.", ollama: "Connection unavailable." };
+    throw error;
+  } });
+  assert.equal(result.metadata.contextualInterpretation.interpretationSource, "fallback");
+  assert.equal(result.metadata.contextualInterpretation.providerAttempted, true);
+  assert.equal(result.metadata.contextualInterpretation.providerSucceeded, false);
+  assert.equal(result.metadata.contextualInterpretation.providerFailureCategory, "timeout");
+  assert.equal(result.questionKey, "symptom:headache:severity");
+});
+
+test("optional translation reaches contextual interpretation without replacing raw evidence", async () => {
+  let providerPrompt = "";
+  const result = await generateConversationTurn({
+    patient: { language: "Romanized Gujarati" }, language: "Romanized Gujarati",
+    patientMessage: "unseen original wording",
+    conversation: [{ role: "assistant", content: "Is the headache mild, moderate, or severe?",
+      questionKey: "symptom:headache:severity" }],
+    existingSymptoms: [{ id: "headache", name: "Headache", present: true, duration: "2 months", severity: null }],
+  }, {
+    translationCall: async ({ text }) => ({ success: true, originalText: text,
+      translatedText: "high intensity", sourceLanguage: null, targetLanguage: "en",
+      detectedLanguage: "gu", provider: "google-translate", latencyMs: 4,
+      translationTrusted: true }),
+    providerGenerator: async ({ prompt }) => {
+      providerPrompt = prompt;
+      return { provider: "mock-groq", model: "semantic-test",
+        text: JSON.stringify({ recognized: true, value: "severe", confidence: 0.93 }) };
+    },
+  });
+  assert.match(providerPrompt, /unseen original wording/);
+  assert.match(providerPrompt, /high intensity/);
+  assert.equal(result.symptoms.find(({ id }) => id === "headache")?.severity, "severe");
+  assert.equal(result.metadata.contextualInterpretation.patientTranslation.translationSucceeded, true);
+});
+
+test("untrusted machine translation cannot override raw contextual semantics", async () => {
+  let providerPrompt = "";
+  const rawAnswer = "unseen romanized severity response";
+  const result = await generateConversationTurn({
+    patient: { language: "Romanized Gujarati" }, language: "Romanized Gujarati",
+    patientMessage: rawAnswer,
+    conversation: [{ role: "assistant", content: "Is the headache mild, moderate, or severe?",
+      questionKey: "symptom:headache:severity" }],
+    existingSymptoms: [{ id: "headache", name: "Headache", present: true, duration: "2 months", severity: null }],
+  }, {
+    translationCall: async () => ({ success: true, originalText: rawAnswer,
+      translatedText: "incorrect unrelated mild meaning", sourceLanguage: "gu", targetLanguage: "en",
+      detectedLanguage: "haw", provider: "google-translate", latencyMs: 3,
+      translationTrusted: false }),
+    providerGenerator: async ({ prompt }) => {
+      providerPrompt = prompt;
+      return { provider: "mock-groq", model: "semantic-test",
+        text: JSON.stringify({ recognized: true, value: "severe", confidence: 0.93 }) };
+    },
+  });
+  assert.match(providerPrompt, /unseen romanized severity response/);
+  assert.doesNotMatch(providerPrompt, /incorrect unrelated mild meaning/);
+  assert.equal(result.symptoms.find(({ id }) => id === "headache")?.severity, "severe");
+  assert.equal(result.metadata.contextualInterpretation.patientTranslation.translationTrusted, false);
+});
+
+test("translation failure cannot block conversation and critical preflight makes zero translation calls", async () => {
+  let failedCalls = 0;
+  const fallback = await generateConversationTurn({
+    patient: { language: "English" }, language: "English", patientMessage: "2 months",
+    conversation: [{ role: "assistant", content: "How long?", questionKey: "symptom:headache:duration" }],
+    existingSymptoms: [{ id: "headache", name: "Headache", present: true, duration: null }],
+  }, { translationCall: async ({ text }) => { failedCalls += 1; return { success: false,
+    originalText: text, translatedText: null, provider: "google-translate", failureCategory: "timeout", latencyMs: 3 }; } });
+  assert.equal(failedCalls, 1);
+  assert.equal(fallback.symptoms.find(({ id }) => id === "headache")?.duration, "2 months");
+
+  let criticalTranslationCalls = 0;
+  const critical = await generateConversationTurn({ patientMessage: "continue", language: "English",
+    patient: { language: "English" }, vitals: { oxygen: 89 }, conversation: [], existingSymptoms: [] },
+  { translationCall: async () => { criticalTranslationCalls += 1; throw new Error("must not run"); } });
+  assert.equal(criticalTranslationCalls, 0);
+  assert.equal(critical.safetyInterrupted, true);
 });
 
 test("Phase 3A production entry does not treat a bare number as the wrong question type", async () => {
@@ -442,7 +715,7 @@ test("Phase 3A production entry clarifies a vague duration only once", async () 
   assert.equal(state.result.questionKey, "symptom:fever:duration");
   assert.match(state.result.assistantMessageEnglish, /hours, days, weeks, or months/);
   assert.match(state.result.assistantMessageEnglish, /How long/);
-  assert.match(state.result.assistantMessage, /કલાક, દિવસ, અઠવાડિયા કે મહિનામાં/);
+  assert.match(state.result.assistantMessage, /કલાક, દિવસ, અઠવાડિયા કે મહિના/);
 
   state = await productionTranscriptTurn(state, "ખબર નથી");
   assert.equal(symptomById(state, "fever")?.duration, null);
@@ -567,7 +840,7 @@ test("exact Gujarati correction and echo transcript preserves controller state a
   assert.deepEqual(state.symptoms[0].assertionHistory, historyBeforeEcho);
   assert.deepEqual(state.result.answeredInformation, []);
   assert.equal(state.result.questionKey, "general:additionalSymptoms");
-  assert.match(state.result.assistantMessage, /જવાબ સમજાયો નથી/);
+  assert.match(state.result.assistantMessage, /જવાબ સ્પષ્ટ સમજાયો નહીં/);
 
   state = await transcriptTurn(state, "હવે ફરી તાવ છે");
   assert.equal(state.symptoms[0].present, true);
@@ -688,7 +961,7 @@ test("development v2 keeps patient questions separate while deterministic engine
   });
   const { result } = await developmentTurn(developmentInput(message), interpretation);
   assert.equal(result.questionKey, "symptom:cough:duration");
-  assert.match(result.assistantMessage, /^તમારો પ્રશ્ન નોંધ્યો છે\./);
+  assert.match(result.assistantMessage, /^તમારો પ્રશ્ન સમજાયો છે\./);
   assert.doesNotMatch(result.assistantMessage, /દવા લેવી/);
 });
 
@@ -785,7 +1058,7 @@ test("development v2 displayed deterministic question and stored key stay aligne
     symptomAssertions: [{ symptomId: "fever", status: "present", duration: null, severity: null, attributes: { chills: null }, evidenceText: message }],
   }));
   assert.equal(result.questionKey, "symptom:fever:duration");
-  assert.match(result.assistantMessage, /તમને તાવ કેટલા દિવસથી છે\?$/);
+  assert.match(result.assistantMessage, /તમને કેટલા સમયથી તાવ છે\?$/);
   assert.match(result.assistantMessageEnglish, /How long have you had the fever\?$/);
   assert.doesNotMatch(result.assistantMessage, /મોડેલ જવાબ વપરાશમાં ન લેવો/);
 });
@@ -951,6 +1224,47 @@ test("Phase 3B provider failure falls back and deterministic safety overrides v3
       severity: null, attributes: {}, evidenceText: "માથું દુખે છે" }] }));
   assert.equal(red.result.questionKey, null);
   assert.equal(red.result.redFlags.interruptConversation, true);
+});
+
+test("negative additional-symptoms answer completes without repeating the terminal follow-up", async () => {
+  const input = {
+    patient: { language: "English" }, vitals: {},
+    existingSymptoms: [{ id: "fever", name: "fever", present: true, duration: "3 days", severity: "mild" }],
+    conversation: [{ role: "assistant", content: "Are you experiencing any other symptoms?",
+      questionKey: "general:additionalSymptoms", questionType: "general" }],
+    patientMessage: "no",
+  };
+  const fallback = await createConversationFallback(input);
+  assert.equal(fallback.conversationComplete, true);
+  assert.equal(fallback.completion.additionalSymptomsResolved, true);
+  assert.equal(fallback.questionKey, null);
+  assert.doesNotMatch(fallback.assistantMessageEnglish, /other symptoms/i);
+  let providerCalls = 0;
+  const production = await generateConversationTurn(input, {
+    providerGenerator: async () => { providerCalls += 1; throw new Error("must not run"); },
+  });
+  assert.equal(providerCalls, 0);
+  assert.equal(production.conversationComplete, true);
+  assert.equal(production.questionKey, null);
+});
+
+test("development v3 preserves explicit false for terminal general answer", async () => {
+  const input = developmentInput("no", {
+    existingSymptoms: [{ id: "fever", name: "fever", present: true, duration: "3 days", severity: "mild" }],
+    conversation: [{ role: "assistant", content: "Are there any other symptoms?",
+      questionKey: "general:additionalSymptoms", questionType: "general" }], language: "English",
+  });
+  const result = await generateDevelopmentInterpreterTurn(input, {
+    interpreterCall: async () => ({ interpretation: v3Interpretation({
+      suggestedDialogueAction: "acknowledge_and_continue",
+      questionAnswer: { questionKey: "general:additionalSymptoms", answerType: "additional_symptoms",
+        value: false, evidenceText: "no" },
+    }), provider: "groq", model: "test" }),
+  });
+  assert.equal(result.answeredInformation[0].value, false);
+  assert.equal(result.conversationComplete, true);
+  assert.equal(result.completion.additionalSymptomsResolved, true);
+  assert.equal(result.questionKey, null);
 });
 
 test("offline controller is retry-free and bypasses every cloud-capable fallback", async () => {

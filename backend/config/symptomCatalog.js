@@ -31,7 +31,7 @@ export const SYMPTOM_CATALOG = {
 
         translations: {
           Gujarati:
-            "તમને તાવ કેટલા સમયથી છે?",
+            "તમને કેટલા સમયથી તાવ છે?",
         },
       },
 
@@ -44,7 +44,7 @@ export const SYMPTOM_CATALOG = {
 
         translations: {
           Gujarati:
-            "તાવ કેટલો ગંભીર લાગે છે: હળવો, મધ્યમ કે ગંભીર?",
+            "તાવ હળવો છે, મધ્યમ છે કે વધારે છે?",
         },
       },
     ],
@@ -84,7 +84,7 @@ export const SYMPTOM_CATALOG = {
 
         translations: {
           Gujarati:
-            "તમને ઉધરસ કેટલા સમયથી છે?",
+            "તમને કેટલા સમયથી ઉધરસ છે?",
         },
       },
 
@@ -97,7 +97,7 @@ export const SYMPTOM_CATALOG = {
 
         translations: {
           Gujarati:
-            "ઉધરસ સુકી છે કે કફ સાથે આવે છે?",
+            "તમને સૂકી ઉધરસ છે કે કફવાળી?",
         },
       },
 
@@ -110,7 +110,7 @@ export const SYMPTOM_CATALOG = {
 
         translations: {
           Gujarati:
-            "ઉધરસ વખતે તમને લોહી દેખાયું છે?",
+            "શું ઉધરસ કરતી વખતે કે કફમાં લોહી દેખાય છે?",
         },
       },
     ],
@@ -152,7 +152,7 @@ export const SYMPTOM_CATALOG = {
 
         translations: {
           Gujarati:
-            "તમને નબળાઈ કેટલા સમયથી લાગે છે?",
+            "તમને કેટલા સમયથી નબળાઈ લાગે છે?",
         },
       },
 
@@ -165,7 +165,7 @@ export const SYMPTOM_CATALOG = {
 
         translations: {
           Gujarati:
-            "નબળાઈ હળવી, મધ્યમ કે ગંભીર છે?",
+            "નબળાઈ થોડી છે, મધ્યમ છે કે વધારે છે?",
         },
       },
 
@@ -178,7 +178,7 @@ export const SYMPTOM_CATALOG = {
 
         translations: {
           Gujarati:
-            "શું તમે સામાન્ય રીતે ઊભા રહી અને ચાલી શકો છો?",
+            "શું તમે જાતે ઊભા રહીને સામાન્ય રીતે ચાલી શકો છો?",
         },
       },
     ],
@@ -223,7 +223,7 @@ export const SYMPTOM_CATALOG = {
 
         translations: {
           Gujarati:
-            "તમને શ્વાસ લેવામાં તકલીફ કેટલા સમયથી છે?",
+            "તમને કેટલા સમયથી શ્વાસ લેવામાં તકલીફ થાય છે?",
         },
       },
 
@@ -236,7 +236,7 @@ export const SYMPTOM_CATALOG = {
 
         translations: {
           Gujarati:
-            "શ્વાસ લેવામાં તકલીફ હળવી, મધ્યમ કે ગંભીર છે?",
+            "શ્વાસની તકલીફ થોડી છે, મધ્યમ છે કે વધારે છે?",
         },
       },
 
@@ -249,7 +249,7 @@ export const SYMPTOM_CATALOG = {
 
         translations: {
           Gujarati:
-            "શું આરામ કરતી વખતે પણ શ્વાસ લેવામાં તકલીફ થાય છે?",
+            "શું બેઠા હોય કે આરામ કરતા હોય ત્યારે પણ શ્વાસ લેવામાં તકલીફ થાય છે?",
         },
       },
     ],
@@ -287,7 +287,7 @@ export const SYMPTOM_CATALOG = {
 
         translations: {
           Gujarati:
-            "તમને ઉલ્ટી કેટલા સમયથી થાય છે?",
+            "તમને કેટલા સમયથી ઉલટી થાય છે?",
         },
       },
 
@@ -300,7 +300,7 @@ export const SYMPTOM_CATALOG = {
 
         translations: {
           Gujarati:
-            "તમને અંદાજે કેટલી વાર ઉલ્ટી થઈ છે?",
+            "તમને દિવસમાં અંદાજે કેટલી વાર ઉલટી થાય છે?",
         },
       },
 
@@ -313,7 +313,7 @@ export const SYMPTOM_CATALOG = {
 
         translations: {
           Gujarati:
-            "શું ઉલ્ટીમાં લોહી દેખાયું છે?",
+            "શું ઉલટીમાં લોહી દેખાય છે?",
         },
       },
     ],
@@ -354,7 +354,7 @@ export const SYMPTOM_CATALOG = {
 
         translations: {
           Gujarati:
-            "તમને પાતળા અથવા પાણી જેવા ઝાડા કેટલા સમયથી છે?",
+            "તમને કેટલા સમયથી પાતળા કે પાણી જેવા ઝાડા થાય છે?",
         },
       },
 
@@ -367,7 +367,7 @@ export const SYMPTOM_CATALOG = {
 
         translations: {
           Gujarati:
-            "તમને અંદાજે કેટલી વાર પાતળા ઝાડા થયા છે?",
+            "તમને દિવસમાં અંદાજે કેટલી વાર પાતળા ઝાડા થાય છે?",
         },
       },
 
@@ -380,7 +380,7 @@ export const SYMPTOM_CATALOG = {
 
         translations: {
           Gujarati:
-            "શું ઝાડામાં લોહી દેખાયું છે?",
+            "શું ઝાડામાં લોહી દેખાય છે?",
         },
       },
     ],
@@ -418,7 +418,7 @@ export const SYMPTOM_CATALOG = {
 
         translations: {
           Gujarati:
-            "તમને છાતીમાં દુખાવો કેટલા સમયથી છે?",
+            "તમને કેટલા સમયથી છાતીમાં દુખે છે?",
         },
       },
 
@@ -431,7 +431,7 @@ export const SYMPTOM_CATALOG = {
 
         translations: {
           Gujarati:
-            "છાતીનો દુખાવો હળવો, મધ્યમ કે ગંભીર છે?",
+            "છાતીમાં દુખાવો થોડો છે, મધ્યમ છે કે સખત છે?",
         },
       },
 
@@ -444,7 +444,7 @@ export const SYMPTOM_CATALOG = {
 
         translations: {
           Gujarati:
-            "શું દુખાવો હાથ, પીઠ, ગળા અથવા જડબા સુધી ફેલાય છે?",
+            "શું આ દુખાવો હાથ, પીઠ, ગળા કે જડબા સુધી જાય છે?",
         },
       },
     ],
@@ -483,7 +483,7 @@ export const SYMPTOM_CATALOG = {
 
         translations: {
           Gujarati:
-            "તમને માથાનો દુખાવો કેટલા સમયથી છે?",
+            "તમારું માથું કેટલા સમયથી દુખે છે?",
         },
       },
 
@@ -496,7 +496,7 @@ export const SYMPTOM_CATALOG = {
 
         translations: {
           Gujarati:
-            "માથાનો દુખાવો હળવો, મધ્યમ કે ગંભીર છે?",
+            "માથું થોડું દુખે છે, મધ્યમ દુખે છે કે સખત દુખે છે?",
         },
       },
 
@@ -509,7 +509,7 @@ export const SYMPTOM_CATALOG = {
 
         translations: {
           Gujarati:
-            "શું માથાનો દુખાવો અચાનક શરૂ થયો હતો?",
+            "શું માથું અચાનક જ દુખવાનું શરૂ થયું હતું?",
         },
       },
     ],
@@ -546,7 +546,7 @@ export const SYMPTOM_CATALOG = {
 
         translations: {
           Gujarati:
-            "તમને ચક્કર કેટલા સમયથી આવે છે?",
+            "તમને કેટલા સમયથી ચક્કર આવે છે?",
         },
       },
 
@@ -559,7 +559,7 @@ export const SYMPTOM_CATALOG = {
 
         translations: {
           Gujarati:
-            "શું તમે બેભાન થયા છો અથવા બેભાન થવા જેવું લાગ્યું છે?",
+            "શું તમે બેભાન થયા હતા કે બેભાન થવા જેવું લાગ્યું હતું?",
         },
       },
     ],
@@ -599,7 +599,7 @@ export const SYMPTOM_CATALOG = {
 
         translations: {
           Gujarati:
-            "તમને પેટમાં દુખાવો કેટલા સમયથી છે?",
+            "તમને પેટમાં કેટલા સમયથી દુખે છે?",
         },
       },
 
@@ -612,7 +612,7 @@ export const SYMPTOM_CATALOG = {
 
         translations: {
           Gujarati:
-            "પેટનો દુખાવો હળવો, મધ્યમ કે ગંભીર છે?",
+            "પેટમાં દુખાવો થોડો છે, મધ્યમ છે કે સખત છે?",
         },
       },
 
@@ -625,7 +625,7 @@ export const SYMPTOM_CATALOG = {
 
         translations: {
           Gujarati:
-            "દુખાવો ચોક્કસ કયા ભાગમાં થાય છે?",
+            "પેટમાં બરાબર કઈ જગ્યાએ દુખે છે?",
         },
       },
     ],
@@ -648,7 +648,7 @@ export const GENERAL_QUESTIONS = [
 
     translations: {
       Gujarati:
-        "શું તમને અન્ય કોઈ લક્ષણો પણ છે?",
+        "શું આ સિવાય તમને બીજી કોઈ તકલીફ છે?",
     },
   },
 ];

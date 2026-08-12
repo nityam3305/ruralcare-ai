@@ -95,19 +95,41 @@ test("invalid usernames and passwords return the same generic login response", a
 test("transcription route is authenticated, nurse-only, bounded, and returns only normalized text metadata", async () => {
   const headers = { Authorization: `Bearer ${tokens["nurse-a"]}`, "Content-Type": "audio/webm", "X-Patient-Language": "Gujarati", "X-Audio-Duration-Seconds": "2" };
   app.locals.speechTranscriber = async ({ audio, mimeType, languageHint }) => {
-    assert.equal(Buffer.isBuffer(audio), true); assert.equal(mimeType, "audio/webm"); assert.equal(languageHint, "Gujarati");
+    assert.equal(Buffer.isBuffer(audio), true); assert.match(mimeType, /^audio\/(?:webm|ogg)$/); assert.equal(languageHint, "Gujarati");
     return { transcript: "મને તાવ છે", language: "gu", confidence: null, provider: "mock", translatedText: null, warnings: [] };
   };
   try {
+    const preflight = await fetch(`${baseUrl}/api/transcription`, {
+      method: "OPTIONS",
+      headers: {
+        Origin: "http://localhost:5173",
+        "Access-Control-Request-Method": "POST",
+        "Access-Control-Request-Headers": "authorization,x-patient-language,x-audio-duration-seconds",
+      },
+    });
+    assert.equal(preflight.status, 204);
+    const allowedHeaders = String(preflight.headers.get("access-control-allow-headers") || "").toLowerCase();
+    assert.match(allowedHeaders, /authorization/);
+    assert.match(allowedHeaders, /x-patient-language/);
+    assert.match(allowedHeaders, /x-audio-duration-seconds/);
     assert.equal((await fetch(`${baseUrl}/api/transcription`, { method: "POST", headers: { "Content-Type": "audio/webm" }, body: Buffer.from("audio") })).status, 401);
     assert.equal((await fetch(`${baseUrl}/api/transcription`, { method: "POST", headers: { ...headers, Authorization: `Bearer ${tokens["doctor-a"]}` }, body: Buffer.from("audio") })).status, 403);
     const response = await fetch(`${baseUrl}/api/transcription`, { method: "POST", headers, body: Buffer.from("audio") });
     assert.equal(response.status, 200);
     const data = await response.json();
-    assert.deepEqual(data, { success: true, transcript: "મને તાવ છે", language: "gu", confidence: null, provider: "mock", translatedText: null, warnings: [] });
+    assert.equal(data.success, true);
+    assert.equal(data.transcript, "મને તાવ છે");
+    assert.equal(data.detectedLanguage, "gu");
+    assert.equal(data.provider, "mock");
+    assert.equal(Number.isFinite(data.latencyMs), true);
     assert.equal(JSON.stringify(data).includes("audio"), false);
     assert.equal((await fetch(`${baseUrl}/api/transcription`, { method: "POST", headers: { ...headers, "Content-Type": "video/mp4" }, body: Buffer.from("audio") })).status, 415);
-    assert.equal((await fetch(`${baseUrl}/api/transcription`, { method: "POST", headers: { ...headers, "X-Audio-Duration-Seconds": "45" }, body: Buffer.from("audio") })).status, 400);
+    assert.equal((await fetch(`${baseUrl}/api/transcription`, { method: "POST", headers: { ...headers, "X-Audio-Duration-Seconds": "45" }, body: Buffer.from("audio") })).status, 422);
+    const multipart = new FormData();
+    multipart.append("audio", new Blob(["audio"], { type: "audio/ogg" }), "recording.ogg");
+    const multipartResponse = await fetch(`${baseUrl}/api/transcription`, { method: "POST",
+      headers: { Authorization: `Bearer ${tokens["nurse-a"]}`, "X-Patient-Language": "Gujarati", "X-Audio-Duration-Seconds": "2" }, body: multipart });
+    assert.equal(multipartResponse.status, 200);
   } finally { delete app.locals.speechTranscriber; }
 });
 
@@ -121,6 +143,49 @@ test("initial complaint extraction is nurse-only, provisional, multilingual and 
   assert.ok(fever); assert.equal(fever.verified, false); assert.equal(fever.duration, null); assert.equal(fever.source, "initial-complaint");
   assert.equal((await request("/api/conversation/initial-context", { token: tokens["doctor-a"], method: "POST", body: { originalText: "fever", language: "English" } })).status, 403);
   assert.equal(JSON.parse(await fs.readFile(assessmentFile, "utf8")).length, before);
+});
+
+test("optional Google bridge preserves initial text and translates only bounded utterances", async () => {
+  const translatedInputs = [];
+  app.locals.translationService = async ({ text, targetLanguage }) => {
+    translatedInputs.push({ text, targetLanguage });
+    return { success: true, originalText: text, translatedText: targetLanguage === "en"
+      ? "I have a severe headache." : "સ્થાનિક પ્રશ્ન", sourceLanguage: "gu",
+      targetLanguage, detectedLanguage: "gu", provider: "google-translate", latencyMs: 2,
+      translationTrusted: true };
+  };
+  try {
+    const initial = await request("/api/conversation/initial-context", { token: tokens["nurse-a"],
+      method: "POST", body: { originalText: "અસલ દર્દી લખાણ", language: "Gujarati" } });
+    assert.equal(initial.status, 200);
+    const context = (await initial.json()).context;
+    assert.equal(context.originalText, "અસલ દર્દી લખાણ");
+    assert.equal(context.translatedText, "I have a severe headache.");
+    assert.equal(context.translationSucceeded, true);
+    assert.equal(context.findings.every((finding) => finding.verified === false), true);
+    assert.equal(context.findings.every((finding) => finding.evidence?.originalText === "અસલ દર્દી લખાણ"), true);
+
+    app.locals.conversationTurnGenerator = async () => ({
+      assistantMessage: "સ્થાનિક fallback", assistantMessageEnglish: "Canonical next question?",
+      questionKey: "general:additionalSymptoms", questionType: "general", patientReplyEnglish: "Patient reply",
+      symptoms: [{ id: "fever", name: "Fever", present: true, duration: "2 days", severity: "mild" }],
+      answeredInformation: [], conversationComplete: false,
+      completion: { conversationComplete: false }, redFlags: { interruptConversation: false, hasRedFlag: false },
+      requiresNurseReview: false, metadata: { source: "mock" },
+    });
+    const turn = await request("/api/conversation/turn", { token: tokens["nurse-a"], method: "POST", body: {
+      patient: { language: "Gujarati" }, language: "Gujarati", patientMessage: "એક જવાબ",
+      conversation: [], existingSymptoms: [],
+    } });
+    const turnBody = await turn.json();
+    assert.equal(turn.status, 200);
+    assert.equal(turnBody.assistantMessage, "સ્થાનિક પ્રશ્ન");
+    assert.equal(turnBody.assistantMessageEnglish, "Canonical next question?");
+    assert.deepEqual(translatedInputs.map(({ text }) => text), ["અસલ દર્દી લખાણ", "Canonical next question?"]);
+  } finally {
+    delete app.locals.translationService;
+    delete app.locals.conversationTurnGenerator;
+  }
 });
 
 test("doctor orders and nurse tasks are hospital scoped, explicit, atomic and role safe", async () => {

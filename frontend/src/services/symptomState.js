@@ -124,9 +124,12 @@ export function mergeStructuredSymptoms(previous = [], incoming = [], fallbackEv
   }
 
   for (const symptom of incoming) {
+    if (!isObject(symptom)) continue;
+    const symptomId = cleanString(symptom.id);
+    if (!symptomId) continue;
+    const existing = byId.get(symptomId);
     const normalized = normalizeSymptom(symptom, fallbackEvidence);
     if (!normalized) continue;
-    const existing = byId.get(normalized.id);
     const assertionHistory = mergeHistories(
       existing?.assertionHistory || [],
       normalized.assertionHistory || [],
@@ -135,6 +138,14 @@ export function mergeStructuredSymptoms(previous = [], incoming = [], fallbackEv
     byId.set(normalized.id, normalizeSymptom({
       ...existing,
       ...normalized,
+      duration: symptom.duration ?? existing?.duration ?? null,
+      severity: symptom.severity ?? existing?.severity ?? null,
+      onset: symptom.onset ?? existing?.onset ?? null,
+      progression: symptom.progression ?? existing?.progression ?? null,
+      attributes: {
+        ...(isObject(existing?.attributes) ? existing.attributes : {}),
+        ...(isObject(symptom.attributes) ? symptom.attributes : {}),
+      },
       evidence: null,
       assertionHistory,
       displayStatus: existing?.displayStatus ?? normalized.displayStatus,

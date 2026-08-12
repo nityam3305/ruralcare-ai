@@ -17,6 +17,8 @@ import Groq from "groq-sdk";
 import { normalizeClinicalText } from "../utils/textNormalizer.js";
 import { getCatalogEntry } from "../config/symptomCatalog.js";
 import { evaluateImmediateCriticalSafety } from "./triageEngine.js";
+import { interpretContextualAnswerWithProvider, validateContextualProviderResult, validateNormalizedContextualValue } from "./contextualAnswerInterpreter.js";
+import { translateText, translationMetadata as safeTranslationMetadata } from "./translationService.js";
 
 const DEFAULT_GROQ_MODEL = "llama-3.3-70b-versatile";
 const DEFAULT_GROQ_TIMEOUT_MS = 10000;
@@ -303,6 +305,14 @@ function mergeOneSymptom(existingSymptom, newSymptom) {
         severity:
             newSymptom.severity ??
             existingSymptom.severity ??
+            null,
+        onset:
+            newSymptom.onset ??
+            existingSymptom.onset ??
+            null,
+        progression:
+            newSymptom.progression ??
+            existingSymptom.progression ??
             null,
         confidence:
             typeof newSymptom.confidence ===
@@ -686,15 +696,26 @@ function applyAnswerToPreviousQuestion({
     const target = getPreviousQuestionTarget(conversation);
     const symptomId = target?.symptomId;
     const field = target?.field;
-    if (
-        echoOnly ||
-        !symptomId ||
-        !field ||
-        symptomId ===
-        "general"
-    ) {
+    if (echoOnly || !field) {
         return { symptoms, answerAccepted: false, target };
     }
+    if (target.questionKey === "general:additionalSymptoms") {
+        const matchingAnswer = Array.isArray(answeredInformation)
+            ? answeredInformation.find((item) => isObject(item) &&
+                item.field === "additionalSymptoms")
+            : null;
+        const modelValue = matchingAnswer
+            ? matchingAnswer.value ?? matchingAnswer.answer ?? null
+            : null;
+        const validation = matchingAnswer
+            ? validateNormalizedContextualValue(field, modelValue)
+            : validateFieldAnswer({ field, patientText });
+        return validation.valid
+            ? { symptoms, answerAccepted: true, acceptedValue: validation.value, target,
+                additionalSymptomsAnswer: validation.value }
+            : { symptoms, answerAccepted: false, target };
+    }
+    if (!symptomId || symptomId === "general") return { symptoms, answerAccepted: false, target };
     const targetSymptom = symptoms.find((symptom) => symptom.id === symptomId);
     if (targetSymptom?.present === false) {
         return { symptoms, answerAccepted: false, target, targetDenied: true };
@@ -726,14 +747,14 @@ function applyAnswerToPreviousQuestion({
                 );
             }
         );
-    const modelValue = matchingAnswer && typeof matchingAnswer !== "string"
-        ? matchingAnswer.value ?? matchingAnswer.answer ?? null
+    const hasNormalizedValue = matchingAnswer && typeof matchingAnswer !== "string" &&
+        (Object.hasOwn(matchingAnswer, "value") || Object.hasOwn(matchingAnswer, "answer"));
+    const modelValue = hasNormalizedValue
+        ? matchingAnswer.value ?? matchingAnswer.answer
         : null;
-    const validation = validateFieldAnswer({
-        field,
-        patientText,
-        modelValue,
-    });
+    const validation = hasNormalizedValue
+        ? validateNormalizedContextualValue(field, modelValue)
+        : validateFieldAnswer({ field, patientText });
     if (!validation.valid) {
         return { symptoms, answerAccepted: false, target };
     }
@@ -766,6 +787,12 @@ function applyAnswerToPreviousQuestion({
                         answerValue,
                 };
             }
+            if (field === "currentStatus") {
+                return {
+                    ...symptom,
+                    present: answerValue,
+                };
+            }
             return {
                 ...symptom,
                 attributes: {
@@ -783,6 +810,16 @@ function applyAnswerToPreviousQuestion({
     return { symptoms: updatedSymptoms, answerAccepted: true, acceptedValue: answerValue, target };
 }
 
+function safeProviderFailureCategory(error) {
+    const messages = [error?.message, ...Object.values(error?.providerErrors || {})]
+        .filter((value) => typeof value === "string").join(" ").toLowerCase();
+    if (/401|403|auth|api key/.test(messages)) return "authentication";
+    if (/429|rate limit/.test(messages)) return "rate_limit";
+    if (/timeout|timed out|abort/.test(messages)) return "timeout";
+    if (/invalid|parse|json|schema|validation/.test(messages)) return "invalid_response";
+    return "unavailable";
+}
+
 function hasAnsweredField(symptom, field) {
     const value = field === "duration" || field === "severity"
         ? symptom?.[field]
@@ -791,6 +828,15 @@ function hasAnsweredField(symptom, field) {
     if (typeof value === "number") return Number.isFinite(value);
     if (typeof value === "string") return value.trim().length > 0;
     return value !== null && value !== undefined;
+}
+
+export function correctPresentPerfectTranslation({ translation, patientText, symptoms }) {
+    const value = cleanString(translation);
+    const hasCurrentFinding = symptoms.some(({ present }) => present === true);
+    const describesOngoingDuration = /\b(?:long time|bau time|ghana time|since|thi)\b/i.test(patientText);
+    if (!hasCurrentFinding || !describesOngoingDuration) return value;
+    return value.replace(/^I had\s+(.+?)\s+for\s+(a\s+)?long time\.?$/i,
+        (_match, finding, article = "") => `I have had ${finding} for ${article}long time.`);
 }
 
 function getRetainedClarificationQuestion({ answerApplication, symptoms, conversation }) {
@@ -859,12 +905,12 @@ function clarificationMessage(message, language, field = null) {
     if (!message) return message;
     if (field === "duration") {
         if (cleanString(language) === "Gujarati") {
-            return `કૃપા કરીને સમય કલાક, દિવસ, અઠવાડિયા કે મહિનામાં જણાવશો. ${message}`;
+            return `કેટલા કલાક, દિવસ, અઠવાડિયા કે મહિના થયા છે તે જણાવશો. ${message}`;
         }
         return `Please provide the duration in hours, days, weeks, or months. ${message}`;
     }
     if (cleanString(language) === "Gujarati") {
-        return `માફ કરશો, જવાબ સમજાયો નથી. ${message}`;
+        return `માફ કરશો, જવાબ સ્પષ્ટ સમજાયો નહીં. ${message}`;
     }
     return `Sorry, I could not understand that answer. ${message}`;
 }
@@ -1025,16 +1071,16 @@ async function translateAssistantMessage({
 const LOCALIZED_QUESTIONS = {
     Gujarati: {
         "system:completion":
-            "આભાર. તમારી માહિતી નર્સને મોકલી દેવામાં આવી છે, તેઓ ટૂંક સમયમાં તમારી તપાસ કરશે.",
+            "આભાર. જરૂરી માહિતી નોંધાઈ ગઈ છે. હવે નર્સ તમારી તપાસ કરશે.",
 
         "system:red_flag":
-            "તમારી તબિયત જોતા તાત્કાલિક સારવારની જરૂર છે. કૃપા કરીને હમણાં જ નર્સ કે ડોક્ટરને મળો.",
+            "એક તાત્કાલિક સલામતી ચેતવણી મળી છે. કૃપા કરીને હમણાં જ નર્સ અથવા ડોક્ટર પાસે તપાસ કરાવો. આ નિદાન નથી.",
 
         "symptom:fever:duration":
-            "તમને તાવ કેટલા દિવસથી છે?",
+            "તમને કેટલા સમયથી તાવ છે?",
 
         "symptom:fever:severity":
-            "તમને કેટલો તાવ રહે છે: થોડો, મધ્યમ કે વધારે?",
+            "તાવ હળવો છે, મધ્યમ છે કે વધારે છે?",
 
         "symptom:cough:duration":
             "તમને કેટલા સમયથી ઉધરસ છે?",
@@ -1043,79 +1089,79 @@ const LOCALIZED_QUESTIONS = {
             "તમને સૂકી ઉધરસ છે કે કફવાળી?",
 
         "symptom:cough:blood":
-            "શું ઉધરસ ખાતી વખતે કે કફમાં લોહી આવે છે?",
+            "શું ઉધરસ કરતી વખતે કે કફમાં લોહી દેખાય છે?",
 
         "symptom:weakness:duration":
-            "તમને કેટલા સમયથી નબળાઈ કે અશક્તિ લાગે છે?",
+            "તમને કેટલા સમયથી નબળાઈ લાગે છે?",
 
         "symptom:weakness:severity":
-            "અશક્તિ કેટલી છે: થોડી, મધ્યમ કે વધારે?",
+            "નબળાઈ થોડી છે, મધ્યમ છે કે વધારે છે?",
 
         "symptom:weakness:walkingDifficulty":
-            "શું તમે જાતે ઊભા રહી શકો છો અને ચાલી શકો છો?",
+            "શું તમે જાતે ઊભા રહીને સામાન્ય રીતે ચાલી શકો છો?",
 
         "symptom:breathingDifficulty:duration":
-            "તમને શ્વાસ ચડવાની કે શ્વાસ લેવામાં તકલીફ કેટલા સમયથી છે?",
+            "તમને કેટલા સમયથી શ્વાસ લેવામાં તકલીફ થાય છે?",
 
         "symptom:breathingDifficulty:severity":
-            "શ્વાસની તકલીફ કેટલી છે: થોડી, મધ્યમ કે વધારે?",
+            "શ્વાસની તકલીફ થોડી છે, મધ્યમ છે કે વધારે છે?",
 
         "symptom:breathingDifficulty:atRest":
-            "શું બેઠા હોય કે આરામ કરતા હોય ત્યારે પણ શ્વાસ ચડે છે?",
+            "શું બેઠા હોય કે આરામ કરતા હોય ત્યારે પણ શ્વાસ લેવામાં તકલીફ થાય છે?",
 
         "symptom:chestPain:duration":
-            "તમને છાતીમાં કેટલા સમયથી દુખે છે?",
+            "તમને કેટલા સમયથી છાતીમાં દુખે છે?",
 
         "symptom:chestPain:severity":
-            "છાતીમાં કેટલો દુખાવો થાય છે: થોડો, મધ્યમ કે સખત?",
+            "છાતીમાં દુખાવો થોડો છે, મધ્યમ છે કે સખત છે?",
 
         "symptom:chestPain:radiation":
-            "શું આ દુખાવો તમારા હાથ, પીઠ, ગળા કે જડબા તરફ જાય છે?",
+            "શું આ દુખાવો હાથ, પીઠ, ગળા કે જડબા સુધી જાય છે?",
 
         "symptom:vomiting:duration":
-            "તમને કેટલા સમયથી ઉલટીઓ થાય છે?",
+            "તમને કેટલા સમયથી ઉલટી થાય છે?",
 
         "symptom:vomiting:frequency":
-            "તમને આખા દિવસમાં કેટલી વાર ઉલટી થાય છે?",
+            "તમને દિવસમાં અંદાજે કેટલી વાર ઉલટી થાય છે?",
 
         "symptom:vomiting:blood":
-            "શું ઉલટીમાં લોહી પડે છે?",
+            "શું ઉલટીમાં લોહી દેખાય છે?",
 
         "symptom:diarrhea:duration":
-            "તમને કેટલા સમયથી ઝાડા (પેટ બગડવું) થઈ ગયા છે?",
+            "તમને કેટલા સમયથી પાતળા કે પાણી જેવા ઝાડા થાય છે?",
 
         "symptom:diarrhea:frequency":
-            "તમને દિવસમાં કેટલી વાર ઝાડા જવું પડે છે?",
+            "તમને દિવસમાં અંદાજે કેટલી વાર પાતળા ઝાડા થાય છે?",
 
         "symptom:diarrhea:blood":
-            "શું સંડાસમાં (ઝાડામાં) લોહી પડે છે?",
+            "શું ઝાડામાં લોહી દેખાય છે?",
 
         "symptom:headache:duration":
-            "તમારું માથું કેટલા સમયથી દુખે છે?",
+            "તમને કેટલા સમયથી માથું દુખે છે?",
 
         "symptom:headache:severity":
-            "માથું કેટલું દુખે છે: થોડું, મધ્યમ કે સખત?",
+            "માથું થોડું દુખે છે, મધ્યમ દુખે છે કે સખત દુખે છે?",
 
         "symptom:headache:suddenOnset":
-            "શું માથું એકદમ જ દુખવાનું ચાલુ થઈ ગયું હતું?",
+            "શું માથું અચાનક જ દુખવાનું શરૂ થયું હતું?",
 
         "symptom:dizziness:duration":
             "તમને કેટલા સમયથી ચક્કર આવે છે?",
 
         "symptom:dizziness:fainting":
-            "શું તમને ચક્કર ખાઈને પડી ગયા હોય કે આંખે અંધારા આવ્યા હોય એવું બન્યું છે?",
+            "શું તમે બેભાન થયા હતા કે બેભાન થવા જેવું લાગ્યું હતું?",
 
         "symptom:abdominalPain:duration":
             "તમને પેટમાં કેટલા સમયથી દુખે છે?",
 
         "symptom:abdominalPain:severity":
-            "પેટમાં કેટલું દુખે છે: થોડું, મધ્યમ કે સખત?",
+            "પેટમાં દુખાવો થોડો છે, મધ્યમ છે કે સખત છે?",
 
         "symptom:abdominalPain:location":
-            "પેટમાં બરાબર કઈ જગ્યાએ દુખે છે? (ઉપર, નીચે, ડાબી કે જમણી બાજુ)",
+            "પેટમાં બરાબર કઈ જગ્યાએ દુખે છે—ઉપર, નીચે, ડાબી કે જમણી બાજુ?",
 
         "general:additionalSymptoms":
-            "શું આના સિવાય તમને બીજી કોઈ તકલીફ કે બીમારી છે?",
+            "શું આ સિવાય તમને બીજી કોઈ તકલીફ છે?",
     },
 };
 
@@ -1155,6 +1201,7 @@ export async function generateConversationTurn({
     language = "English",
 }, {
     providerGenerator = generateJsonWithProviders,
+    translationCall = translateText,
 } = {}) {
     const startedAt =
         Date.now();
@@ -1199,6 +1246,19 @@ export async function generateConversationTurn({
             "A patient message is required to generate a conversation turn."
         );
     }
+    let patientTranslation;
+    try {
+        patientTranslation = await translationCall({
+            text: cleanPatientMessage,
+            sourceLanguage: selectedLanguage,
+            targetLanguage: "en",
+        });
+    } catch {
+        patientTranslation = { success: false, originalText: cleanPatientMessage,
+            translatedText: null, provider: "google-translate",
+            failureCategory: "provider_error", latencyMs: 0 };
+    }
+    const patientTranslationMetadata = safeTranslationMetadata(patientTranslation);
     const echoAnalysis = analyzeQuestionEcho({
         patientMessage: cleanPatientMessage,
         conversation: normalizedConversation,
@@ -1213,6 +1273,83 @@ export async function generateConversationTurn({
             patientMessage: cleanPatientMessage,
             language: selectedLanguage,
         });
+    }
+    const activeTarget = getPreviousQuestionTarget(normalizedConversation);
+    if (activeTarget?.field) {
+        const activeQuestion = [...normalizedConversation].reverse().find(
+            ({ role, questionKey }) => role === "assistant" && questionKey === activeTarget.questionKey
+        );
+        const catalogEntry = activeTarget.symptomId ? getCatalogEntry(activeTarget.symptomId) : null;
+        const contextualInput = {
+            questionKey: activeTarget.questionKey,
+            questionType: activeTarget.field,
+            symptomId: activeTarget.symptomId,
+            symptomName: catalogEntry?.displayName || activeTarget.symptomId || null,
+            patientLanguage: selectedLanguage,
+            assistantQuestion: activeQuestion?.content || "",
+            rawAnswer: clinicalPatientText,
+            translatedPatientAnswer: patientTranslation.success && patientTranslation.translationTrusted
+                ? patientTranslation.translatedText
+                : null,
+            translationTrusted: patientTranslation.translationTrusted === true,
+        };
+        const contextualDiagnostics = {
+            interpretationSource: "unknown",
+            providerAttempted: false,
+            providerSucceeded: false,
+            providerFailureCategory: null,
+            provider: null,
+            model: null,
+            patientTranslation: {
+                ...patientTranslationMetadata,
+                sourceLanguage: patientTranslation.sourceLanguage,
+                targetLanguage: patientTranslation.targetLanguage,
+                detectedLanguage: patientTranslation.detectedLanguage,
+            },
+        };
+        const contextual = await interpretContextualAnswerWithProvider(contextualInput, async (classificationPrompt) => {
+            contextualDiagnostics.providerAttempted = true;
+            try {
+                const classified = await providerGenerator({
+                    prompt: classificationPrompt,
+                    maxTokens: 80,
+                    ollamaTimeoutMs: getConfiguredTimeout(),
+                    validateResult: ({ text }) => {
+                        const parsed = parseModelResponse(text);
+                        if (!validateContextualProviderResult(parsed, contextualInput).recognized) {
+                            throw new Error("Contextual provider output failed structural validation.");
+                        }
+                    },
+                });
+                contextualDiagnostics.providerSucceeded = true;
+                contextualDiagnostics.provider = classified.provider || null;
+                contextualDiagnostics.model = classified.model || null;
+                return classified.text;
+            } catch (error) {
+                contextualDiagnostics.providerFailureCategory = safeProviderFailureCategory(error);
+                throw error;
+            }
+        }, { providerFirst: true });
+        contextualDiagnostics.interpretationSource = contextual.recognized
+            ? contextual.interpretationType
+            : contextualDiagnostics.providerAttempted ? "fallback" : "unknown";
+        if (contextual.recognized) {
+            if (activeTarget.questionKey !== "general:additionalSymptoms" || contextual.value === false) {
+                return createConversationFallback({
+                    patient: safePatient, vitals: safeVitals, conversation: normalizedConversation,
+                    existingSymptoms: normalizedSymptoms, patientMessage: cleanPatientMessage,
+                    language: selectedLanguage, contextualAnswer: contextual,
+                    contextualDiagnostics,
+                });
+            }
+        }
+        if (activeTarget.questionKey !== "general:additionalSymptoms") {
+            return createConversationFallback({
+                patient: safePatient, vitals: safeVitals, conversation: normalizedConversation,
+                existingSymptoms: normalizedSymptoms, patientMessage: cleanPatientMessage,
+                language: selectedLanguage, contextualDiagnostics,
+            });
+        }
     }
     const prompt =
         buildConversationPrompt({
@@ -1358,6 +1495,8 @@ export async function generateConversationTurn({
                 mergedSymptoms,
             conversation:
                 normalizedConversation,
+            additionalSymptomsAnswer:
+                answerApplication.additionalSymptomsAnswer,
         });
     const retainedQuestion = getRetainedClarificationQuestion({
         answerApplication,
@@ -1492,8 +1631,11 @@ export async function generateConversationTurn({
                     ?.questionType ??
                 null,
         patientReplyEnglish:
-            validatedResponse
-                .patientReplyEnglish,
+            correctPresentPerfectTranslation({
+                translation: validatedResponse.patientReplyEnglish,
+                patientText: cleanPatientMessage,
+                symptoms: mergedSymptoms,
+            }),
         symptoms:
             mergedSymptoms,
         answeredInformation:
@@ -1536,6 +1678,12 @@ export async function generateConversationTurn({
                 translationMetadata.model,
             translationErrors:
                 translationMetadata.errors,
+            patientTranslation: {
+                ...patientTranslationMetadata,
+                sourceLanguage: patientTranslation.sourceLanguage,
+                targetLanguage: patientTranslation.targetLanguage,
+                detectedLanguage: patientTranslation.detectedLanguage,
+            },
         },
     };
 }
@@ -1597,9 +1745,9 @@ function interpreterAcknowledgement(interactionType, language) {
         new_information: "સમજાયું, માહિતી નોંધાઈ છે.",
         correction: "ઠીક છે, સુધારો નોંધ્યો છે.",
         denial: "સમજાયું, આ તકલીફ નથી.",
-        patient_question: "તમારો પ્રશ્ન નોંધ્યો છે.",
+        patient_question: "તમારો પ્રશ્ન સમજાયો છે.",
         confusion: "કોઈ વાંધો નહીં.",
-        question_echo: "હા, હું એ જ માહિતી પૂછું છું.",
+        question_echo: "હા, આ જ માહિતી વિશે પૂછું છું.",
         refusal: "ઠીક છે.",
         unknown: "સમજાયું.",
     })[interactionType] || "સમજાયું.";
@@ -1700,7 +1848,7 @@ function v3Acknowledgement(action, language, intent) {
     const gujarati = cleanString(language).toLowerCase() === "gujarati";
     if (action === "answer_patient_question") {
         return gujarati
-            ? "આ માહિતી નર્સને તમારી તકલીફ યોગ્ય રીતે સમજવામાં મદદ કરે છે."
+            ? "આ માહિતીથી નર્સને તમારી તકલીફ સારી રીતે સમજવામાં મદદ મળશે."
             : "This information helps the nurse understand your concern accurately.";
     }
     const type = intent?.type;
@@ -1708,8 +1856,8 @@ function v3Acknowledgement(action, language, intent) {
         answer_received: "સમજાયું, જવાબ નોંધાયો છે.",
         information_noted: "સમજાયું, માહિતી નોંધાઈ છે.",
         correction_noted: "ઠીક છે, સુધારો નોંધાયો છે.",
-        clarification_needed: "માફ કરશો, થોડું વધુ સ્પષ્ટ જણાવશો.",
-        patient_question_noted: "તમારો પ્રશ્ન નોંધાયો છે.",
+        clarification_needed: "માફ કરશો, થોડું વધુ સ્પષ્ટ રીતે જણાવશો.",
+        patient_question_noted: "તમારો પ્રશ્ન સમજાયો છે.",
         neutral: "સમજાયું.",
     })[type] || "સમજાયું.";
     return ({
@@ -1773,7 +1921,7 @@ export function createImmediateCriticalInterruption({
     const selectedLanguage = cleanString(language) || cleanString(patient?.language) || "English";
     const primary = safety.primaryRule;
     const english = `Emergency safety trigger detected: ${primary.id} — ${primary.reason} Immediate assessment by a qualified healthcare professional is required. This is not a diagnosis.`;
-    const gujarati = `તાત્કાલિક સલામતી ચેતવણી મળી છે: ${primary.id} — ${primary.reason} લાયક આરોગ્ય વ્યવસાયી દ્વારા તાત્કાલિક તપાસ જરૂરી છે. આ નિદાન નથી.`;
+    const gujarati = `તાત્કાલિક સલામતી ચેતવણી મળી છે: ${primary.id} — ${primary.reason} કૃપા કરીને લાયક આરોગ્યકર્મી પાસે તરત તપાસ કરાવો. આ નિદાન નથી.`;
     return {
         detectedLanguage: selectedLanguage, responseLanguage: selectedLanguage,
         assistantMessage: selectedLanguage.toLowerCase() === "gujarati" ? gujarati : english,
@@ -1828,6 +1976,7 @@ export async function generateDevelopmentInterpreterTurn(input, {
     fallbackGenerator = generateConversationTurn,
     timeoutMs = 10000,
     provider = "groq",
+    translationCall = translateText,
 } = {}) {
     try {
         const startedAt = Date.now();
@@ -1862,6 +2011,16 @@ export async function generateDevelopmentInterpreterTurn(input, {
                 startedAt,
             });
         }
+        let patientTranslation;
+        try {
+            patientTranslation = await translationCall({ text: cleanPatientMessage,
+                sourceLanguage: selectedLanguage, targetLanguage: "en" });
+        } catch {
+            patientTranslation = { success: false, originalText: cleanPatientMessage,
+                translatedText: null, provider: "google-translate",
+                failureCategory: "provider_error", latencyMs: 0 };
+        }
+        const patientTranslationMetadata = safeTranslationMetadata(patientTranslation);
         const answerTarget = getPreviousQuestionTarget(normalizedConversation);
         const answerValidation = answerTarget?.field
             ? validateFieldAnswer({ field: answerTarget.field, patientText: cleanPatientMessage })
@@ -1885,6 +2044,10 @@ export async function generateDevelopmentInterpreterTurn(input, {
                 conversation: normalizedConversation,
                 existingSymptoms: normalizedSymptoms,
                 patientMessage: cleanPatientMessage,
+                translatedPatientMessage: patientTranslation.success && patientTranslation.translationTrusted
+                    ? patientTranslation.translatedText
+                    : null,
+                translationTrusted: patientTranslation.translationTrusted === true,
                 deterministicAnswer,
                 candidateQuestions,
             },
@@ -1945,6 +2108,16 @@ export async function generateDevelopmentInterpreterTurn(input, {
                     value: answerApplication.acceptedValue,
                 }];
             } else if (answer.questionKey === "general:additionalSymptoms") {
+                contextualAnswerApplication = {
+                    answerAccepted: true,
+                    acceptedValue: answer.value,
+                    additionalSymptomsAnswer: answer.value,
+                    target: {
+                        questionKey: answer.questionKey,
+                        symptomId: null,
+                        field: "additionalSymptoms",
+                    },
+                };
                 answeredInformation = [{
                     symptomId: null,
                     field: "additionalSymptoms",
@@ -1957,6 +2130,7 @@ export async function generateDevelopmentInterpreterTurn(input, {
         const completionResult = evaluateConversationCompletion({
             symptoms: mergedSymptoms,
             conversation: normalizedConversation,
+            additionalSymptomsAnswer: contextualAnswerApplication.additionalSymptomsAnswer,
         });
         const retainedQuestion = getRetainedClarificationQuestion({
             answerApplication: contextualAnswerApplication,
@@ -2062,6 +2236,12 @@ export async function generateDevelopmentInterpreterTurn(input, {
                 language: selectedLanguage,
                 detectedLanguage: interpretation.detectedLanguage,
                 responseLanguage: selectedLanguage,
+                patientTranslation: {
+                    ...patientTranslationMetadata,
+                    sourceLanguage: patientTranslation.sourceLanguage,
+                    targetLanguage: patientTranslation.targetLanguage,
+                    detectedLanguage: patientTranslation.detectedLanguage,
+                },
             },
         };
     } catch {
@@ -2081,6 +2261,8 @@ export async function createConversationFallback({
     existingSymptoms = [],
     patientMessage = "",
     language = "English",
+    contextualAnswer = null,
+    contextualDiagnostics = null,
 }) {
     const safePatient =
         isObject(patient)
@@ -2132,7 +2314,11 @@ export async function createConversationFallback({
     const answerApplication = applyAnswerToPreviousQuestion({
         symptoms: normalizedSymptoms,
         conversation: normalizedConversation,
-        answeredInformation: [],
+        answeredInformation: contextualAnswer?.recognized ? [{
+            symptomId: getPreviousQuestionTarget(normalizedConversation)?.symptomId,
+            field: getPreviousQuestionTarget(normalizedConversation)?.field,
+            value: contextualAnswer.value,
+        }] : [],
         patientText: clinicalPatientText,
         echoOnly: echoAnalysis.echoOnly,
     });
@@ -2156,6 +2342,8 @@ export async function createConversationFallback({
                 normalizedSymptoms,
             conversation:
                 normalizedConversation,
+            additionalSymptomsAnswer:
+                answerApplication.additionalSymptomsAnswer,
         });
     const retainedQuestion = getRetainedClarificationQuestion({
         answerApplication,
@@ -2324,6 +2512,15 @@ export async function createConversationFallback({
 
             translationErrors:
                 translationMetadata.errors,
+            contextualInterpretation: contextualDiagnostics || {
+                interpretationSource: contextualAnswer?.interpretationType ||
+                    (answerApplication.answerAccepted ? "deterministic" : "unknown"),
+                providerAttempted: false,
+                providerSucceeded: false,
+                providerFailureCategory: null,
+                provider: null,
+                model: null,
+            },
         },
     };
 }

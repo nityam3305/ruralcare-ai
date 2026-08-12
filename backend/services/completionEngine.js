@@ -105,6 +105,10 @@ function normalizePatientReply(
 function patientDeniedAdditionalSymptoms(
   assessment
 ) {
+  if (assessment.additionalSymptomsAnswer === false) {
+    return true;
+  }
+
   const lastPatientMessage =
     normalizePatientReply(
       getLastPatientMessage(
@@ -227,10 +231,14 @@ function getAnsweredRequiredFieldCount(
 export function evaluateConversationCompletion(
   assessment
 ) {
+  const additionalSymptomsAnswer =
+    assessment?.additionalSymptomsAnswer;
   const state =
     normalizeAssessment(
       assessment
     );
+  state.additionalSymptomsAnswer =
+    additionalSymptomsAnswer;
 
   const presentSymptoms =
     getPresentSymptoms(

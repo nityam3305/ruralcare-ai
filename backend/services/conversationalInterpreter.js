@@ -609,6 +609,8 @@ function validateInterpreterV3(raw, context = {}) {
 
 export function createInterpreterInput({
   conversation = [], existingSymptoms = [], patientMessage = "",
+  translatedPatientMessage = null,
+  translationTrusted = false,
   deterministicAnswer = null, candidateQuestions = [],
 }) {
   const recentConversation = conversation
@@ -637,6 +639,8 @@ export function createInterpreterInput({
     recentConversation,
     currentSymptoms: clone(existingSymptoms),
     latestPatientMessage: cleanString(patientMessage),
+    translatedPatientMessage: cleanString(translatedPatientMessage) || null,
+    translationTrusted: translationTrusted === true,
     currentUnresolvedQuestion,
     deterministicAnswer: clone(deterministicAnswer),
     candidateQuestions: clone(candidateQuestions),

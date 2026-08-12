@@ -20,6 +20,12 @@ export const SPEECH_TRANSCRIPTION_CONFIG = {
   maxDurationSeconds: 30,
 };
 
+export const GOOGLE_TRANSLATION_CONFIG = {
+  enabled: readBoolean(process.env.GOOGLE_TRANSLATION_ENABLED, false),
+  apiKey: process.env.GOOGLE_TRANSLATE_API_KEY || "",
+  timeoutMs: readBoundedInteger(process.env.GOOGLE_TRANSLATION_TIMEOUT_MS, 3000, 4000),
+};
+
 function readBoolean(value, fallback = false) {
   if (typeof value !== "string") return fallback;
   return value.trim().toLowerCase() === "true";

@@ -168,6 +168,9 @@ export async function sendConversationTurn({
   patientMessage,
   conversation = [],
   existingSymptoms = [],
+  conversationState = null,
+  initialComplaintContext = null,
+  messageSource = "typed",
   language = "English",
   signal = null,
 }) {
@@ -251,6 +254,10 @@ export async function sendConversationTurn({
             normalizeSymptoms(
               existingSymptoms
             ),
+
+          conversationState: conversationState && typeof conversationState === "object" ? conversationState : null,
+          initialComplaintContext: initialComplaintContext && typeof initialComplaintContext === "object" ? initialComplaintContext : null,
+          messageSource: messageSource === "voice" ? "voice" : "typed",
 
           language:
             preferredLanguage,

@@ -4,6 +4,7 @@ const GUJARATI_DIGITS = Object.freeze({
 });
 
 const GENERIC_PHRASES = [
+  ["severe", ["bahu vadhare", "bau vadhare", "vadhaare", "vadhare"]],
   ["2-3 days", ["બે ત્રણ દિવસથી", "be tran divas thi", "2-3 din se", "2 3 din se"]],
   ["2 days", ["બે દિવસથી", "be divas thi", "दो दिन से", "दोन दिवसांपासून", "do din se"]],
   ["fever", ["ताप", "জ্বর", "காய்ச்சல்", "జ్వరం", "ಜ್ವರ"]],

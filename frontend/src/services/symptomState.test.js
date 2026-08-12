@@ -97,6 +97,41 @@ test("longer conversations replace existing state without duplicating symptoms o
   assert.equal(state[0].attributes.answeredTurn, 10);
 });
 
+test("adding later symptoms cannot erase resolved fields on an earlier symptom", () => {
+  const headache = {
+    id: "headache", name: "Headache", present: true, duration: "2 months",
+    severity: "mild", onset: "gradual", progression: "unchanged",
+    attributes: { suddenOnset: false }, confidence: 0.9,
+  };
+  let state = mergeStructuredSymptoms([], [headache], "headache history");
+  state = mergeStructuredSymptoms(state, [
+    { id: "headache", name: "Headache", present: true, attributes: {} },
+    { id: "vomiting", name: "Vomiting", present: true, duration: null, severity: null, attributes: { blood: true } },
+  ], "new vomiting");
+
+  const retained = state.find(({ id }) => id === "headache");
+  assert.equal(retained.duration, "2 months");
+  assert.equal(retained.severity, "mild");
+  assert.equal(retained.onset, "gradual");
+  assert.equal(retained.progression, "unchanged");
+  assert.equal(retained.attributes.suddenOnset, false);
+});
+
+test("three-symptom partial updates merge attributes without replacing sibling state", () => {
+  let state = mergeStructuredSymptoms([], [
+    fever({ duration: "3 days", severity: "moderate" }),
+    { id: "headache", present: true, duration: "1 week", severity: "mild", attributes: { suddenOnset: false } },
+    { id: "diarrhea", present: true, duration: "1 day", severity: null, attributes: { frequency: 4 } },
+  ], "initial symptoms");
+  state = mergeStructuredSymptoms(state, [
+    { id: "diarrhea", present: true, attributes: { blood: false } },
+  ], "diarrhea answer");
+
+  assert.equal(state.find(({ id }) => id === "fever").severity, "moderate");
+  assert.equal(state.find(({ id }) => id === "headache").attributes.suddenOnset, false);
+  assert.deepEqual(state.find(({ id }) => id === "diarrhea").attributes, { frequency: 4, blood: false });
+});
+
 test("frontend/backend round trips deduplicate identical assertion evidence", () => {
   const evidence = {
     assertionId: "message-1:fever:present",

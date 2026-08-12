@@ -21,6 +21,8 @@ import {
   runConversationInterpreterShadow,
 } from "../services/conversationalInterpreter.js";
 import { extractSymptoms } from "../services/symptomExtractor.js";
+import { selectDeterministicStateQuestion, updateConversationState } from "../services/conversationState.js";
+import { translateText, translationMetadata } from "../services/translationService.js";
 
 const router = express.Router();
 
@@ -43,22 +45,44 @@ function isObject(value) {
   );
 }
 
-router.post("/initial-context", (req, res) => {
+async function optionalTranslation(translate, input) {
+  try {
+    return await translate(input);
+  } catch {
+    return { success: false, originalText: cleanString(input.text), translatedText: null,
+      provider: "google-translate", failureCategory: "provider_error", latencyMs: 0 };
+  }
+}
+
+router.post("/initial-context", async (req, res) => {
   const originalText = typeof req.body?.originalText === "string" ? req.body.originalText : "";
   const language = cleanString(req.body?.language);
   if (!originalText.trim() || originalText.length > MAX_INITIAL_COMPLAINT_LENGTH || !language) {
     return res.status(400).json({ success: false, error: "Invalid initial complaint context." });
   }
+  const translate = req.app?.locals?.translationService || translateText;
+  const translation = await optionalTranslation(translate, {
+    text: originalText, sourceLanguage: language, targetLanguage: "en",
+  });
   const messageId = `initial-complaint-${Buffer.from(originalText).toString("base64url").slice(0, 24)}`;
-  const { extractedSymptoms } = extractSymptoms({ patientMessage: originalText, messageId, timestamp: null });
+  const rawExtraction = extractSymptoms({ patientMessage: originalText, messageId, timestamp: null }).extractedSymptoms;
+  const translatedExtraction = translation.success && translation.translationTrusted
+    ? extractSymptoms({ patientMessage: translation.translatedText, messageId, timestamp: null }).extractedSymptoms
+    : [];
+  const extractedSymptoms = [...new Map([...rawExtraction, ...translatedExtraction].map((symptom) => [symptom.id, symptom])).values()];
   const findings = extractedSymptoms.map((symptom) => ({
     ...symptom, verified: false, source: "initial-complaint", displayStatus: "needs-verification",
-    evidence: symptom.evidence ? { ...symptom.evidence, source: "initial-complaint" } : null,
+    evidence: symptom.evidence ? { ...symptom.evidence, source: "initial-complaint", originalText } : null,
     assertionHistory: Array.isArray(symptom.assertionHistory)
-      ? symptom.assertionHistory.map((evidence) => ({ ...evidence, source: "initial-complaint" })) : [],
+      ? symptom.assertionHistory.map((evidence) => ({ ...evidence, source: "initial-complaint", originalText })) : [],
   }));
   return res.status(200).json({ success: true, context: {
-    source: "initial-complaint", originalText, translatedText: null, language, findings, verified: false, extractionStatus: "complete",
+    source: "initial-complaint", originalText,
+    translatedText: translation.success ? translation.translatedText : null,
+    sourceLanguage: translation.sourceLanguage, targetLanguage: translation.targetLanguage,
+    translationSource: translation.provider, translationSucceeded: translation.success,
+    translationMetadata: translationMetadata(translation),
+    language, findings, verified: false, extractionStatus: "complete",
   } });
 });
 
@@ -262,6 +286,9 @@ router.post(
         )
           ? req.body.existingSymptoms
           : [],
+
+      conversationState: isObject(req.body.conversationState) ? req.body.conversationState : null,
+      initialComplaintContext: isObject(req.body.initialComplaintContext) ? req.body.initialComplaintContext : null,
     };
 
     try {
@@ -288,6 +315,19 @@ router.post(
           })
         : await generateConversationTurn(input);
 
+      if (!result.safetyInterrupted && !result.redFlags?.interruptConversation &&
+          result.assistantMessageEnglish && selectedLanguage.toLowerCase() !== "english") {
+        const translate = req.app?.locals?.translationService || translateText;
+        const assistantTranslation = await optionalTranslation(translate, {
+          text: result.assistantMessageEnglish, sourceLanguage: "en", targetLanguage: selectedLanguage,
+        });
+        result.metadata = {
+          ...(result.metadata || {}),
+          assistantTranslation: translationMetadata(assistantTranslation),
+        };
+        if (assistantTranslation.success) result.assistantMessage = assistantTranslation.translatedText;
+      }
+
       if (!offlineInterpreterEnabled && !developmentInterpreterEnabled) {
         await runConversationInterpreterShadow({
           input,
@@ -295,6 +335,15 @@ router.post(
           requestId,
         });
       }
+
+      const priorQuestion = [...input.conversation].reverse().find((message) => message?.role === "assistant" && message?.questionKey) || null;
+      let conversationState = updateConversationState({ state: input.conversationState, symptoms: result.symptoms,
+        patientMessage: input.patientMessage, source: req.body.messageSource, priorQuestion,
+        nextQuestion: result.questionKey ? { questionKey: result.questionKey, questionType: result.questionType } : null,
+        initialComplaintContext: input.initialComplaintContext });
+      const stateQuestion = !result.questionKey && !result.conversationComplete && !result.safetyInterrupted
+        ? selectDeterministicStateQuestion(conversationState, selectedLanguage) : null;
+      if (stateQuestion) conversationState = updateConversationState({ state: conversationState, symptoms: [], patientMessage: "", nextQuestion: stateQuestion });
 
       return res
         .status(200)
@@ -312,6 +361,10 @@ router.post(
             "unknown",
 
           ...result,
+
+          conversationState,
+
+          stateGuidanceQuestion: stateQuestion,
 
           processingTimeMs:
             roundDuration(
@@ -332,6 +385,12 @@ router.post(
           await createConversationFallback(
             input
           );
+
+        const priorQuestion = [...input.conversation].reverse().find((message) => message?.role === "assistant" && message?.questionKey) || null;
+        const conversationState = updateConversationState({ state: input.conversationState, symptoms: fallback.symptoms,
+          patientMessage: input.patientMessage, source: req.body.messageSource, priorQuestion,
+          nextQuestion: fallback.questionKey ? { questionKey: fallback.questionKey, questionType: fallback.questionType } : null,
+          initialComplaintContext: input.initialComplaintContext });
 
         if (!CONVERSATIONAL_INTERPRETER_OFFLINE_CONFIG.enabled &&
             !CONVERSATIONAL_INTERPRETER_DEVELOPMENT_CONFIG.enabled) {
@@ -355,6 +414,8 @@ router.post(
               "deterministic-fallback",
 
             ...fallback,
+
+            conversationState,
 
             warning:
               "AI extraction is temporarily unavailable. The nurse can continue with manual text entry and symptom recording.",

@@ -24,13 +24,13 @@ export function mapTranscriptionLanguage(value) {
 }
 
 export function validateAudioInput({ audio, mimeType, durationSeconds }) {
-  if (!Buffer.isBuffer(audio) || audio.length === 0) throw new TranscriptionError("EMPTY_AUDIO", 400, "No audio was received.");
+  if (!Buffer.isBuffer(audio) || audio.length === 0) throw new TranscriptionError("EMPTY_AUDIO", 422, "No audio was received.");
   const normalizedMime = String(mimeType || "").split(";")[0].trim().toLowerCase();
   if (!MIME_EXTENSIONS.has(normalizedMime)) throw new TranscriptionError("UNSUPPORTED_AUDIO_TYPE", 415, "Unsupported audio type.");
   if (audio.length > SPEECH_TRANSCRIPTION_CONFIG.maxBytes) throw new TranscriptionError("AUDIO_TOO_LARGE", 413, "Audio exceeds the upload limit.");
   const duration = Number(durationSeconds);
   if (Number.isFinite(duration) && (duration <= 0 || duration > SPEECH_TRANSCRIPTION_CONFIG.maxDurationSeconds + 1)) {
-    throw new TranscriptionError("INVALID_AUDIO_DURATION", 400, "Audio duration is invalid.");
+    throw new TranscriptionError("INVALID_AUDIO_DURATION", 422, "Audio duration is invalid.");
   }
   return { mimeType: normalizedMime, extension: MIME_EXTENSIONS.get(normalizedMime), durationSeconds: Number.isFinite(duration) ? duration : null };
 }
@@ -54,23 +54,65 @@ async function callGroq({ audio, extension, mimeType, language, signal, fetchImp
   const response = await fetchImpl("https://api.groq.com/openai/v1/audio/transcriptions", {
     method: "POST", headers: { Authorization: `Bearer ${apiKey}` }, body: form, signal,
   });
-  if (!response.ok) throw new TranscriptionError("PROVIDER_FAILURE", 502, "Voice transcription failed.");
+  if (!response.ok) {
+    if (response.status === 401 || response.status === 403) {
+      throw new TranscriptionError("PROVIDER_AUTHENTICATION", 503, "Voice transcription provider is unavailable.");
+    }
+    if (response.status === 429) {
+      throw new TranscriptionError("PROVIDER_RATE_LIMIT", 429, "Voice transcription is temporarily busy.");
+    }
+    throw new TranscriptionError("PROVIDER_UNAVAILABLE", 503, "Voice transcription provider is unavailable.");
+  }
   try { return await response.json(); } catch { throw new TranscriptionError("MALFORMED_PROVIDER_RESPONSE", 502, "Voice transcription failed."); }
 }
 
 export async function transcribeAudio(input, { providerCall, fetchImpl } = {}) {
-  if (!SPEECH_TRANSCRIPTION_CONFIG.enabled) throw new TranscriptionError("TRANSCRIPTION_UNAVAILABLE", 503, "Voice transcription is unavailable.");
+  if (!SPEECH_TRANSCRIPTION_CONFIG.enabled) {
+    console.info("Speech transcription operation", {
+      transcriptionProviderAttempted: false,
+      transcriptionProviderSucceeded: false,
+      transcriptionFailureCategory: "feature_disabled",
+      transcriptionLatencyMs: 0,
+      transcriptionModel: SPEECH_TRANSCRIPTION_CONFIG.model,
+      audioBytes: Buffer.isBuffer(input?.audio) ? input.audio.length : 0,
+    });
+    throw new TranscriptionError("TRANSCRIPTION_UNAVAILABLE", 503, "Voice transcription is unavailable.");
+  }
   const validated = validateAudioInput(input);
   const language = mapTranscriptionLanguage(input.languageHint);
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), SPEECH_TRANSCRIPTION_CONFIG.timeoutMs);
+  const startedAt = Date.now();
+  let succeeded = false;
+  let failureCategory = null;
   try {
     const call = providerCall || ((args) => callGroq({ ...args, fetchImpl }));
     const raw = await call({ audio: input.audio, ...validated, language, signal: controller.signal });
-    return normalizeTranscriptionResponse(raw, { language, durationSeconds: validated.durationSeconds, provider: SPEECH_TRANSCRIPTION_CONFIG.provider });
+    const result = normalizeTranscriptionResponse(raw, { language, durationSeconds: validated.durationSeconds, provider: SPEECH_TRANSCRIPTION_CONFIG.provider });
+    succeeded = true;
+    return result;
   } catch (error) {
-    if (error?.name === "AbortError") throw new TranscriptionError("TRANSCRIPTION_TIMEOUT", 504, "Voice transcription timed out.");
-    if (error instanceof TranscriptionError) throw error;
-    throw new TranscriptionError("PROVIDER_FAILURE", 502, "Voice transcription failed.");
-  } finally { clearTimeout(timer); }
+    if (error?.name === "AbortError") {
+      failureCategory = "timeout";
+      throw new TranscriptionError("TRANSCRIPTION_TIMEOUT", 504, "Voice transcription timed out.");
+    }
+    if (error instanceof TranscriptionError) {
+      failureCategory = ({ PROVIDER_AUTHENTICATION: "authentication", PROVIDER_RATE_LIMIT: "rate_limit",
+        PROVIDER_UNAVAILABLE: "provider_unavailable", EMPTY_TRANSCRIPTION: "empty_transcription",
+        MALFORMED_PROVIDER_RESPONSE: "invalid_response", TRANSCRIPTION_UNAVAILABLE: "feature_disabled" })[error.code] || "provider_unavailable";
+      throw error;
+    }
+    failureCategory = "provider_unavailable";
+    throw new TranscriptionError("PROVIDER_UNAVAILABLE", 503, "Voice transcription provider is unavailable.");
+  } finally {
+    clearTimeout(timer);
+    console.info("Speech transcription operation", {
+      transcriptionProviderAttempted: true,
+      transcriptionProviderSucceeded: succeeded,
+      transcriptionFailureCategory: failureCategory,
+      transcriptionLatencyMs: Date.now() - startedAt,
+      transcriptionModel: SPEECH_TRANSCRIPTION_CONFIG.model,
+      audioBytes: input.audio?.length || 0,
+    });
+  }
 }

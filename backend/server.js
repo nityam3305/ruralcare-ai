@@ -61,6 +61,8 @@ app.use(
       "Content-Type",
       "X-Request-ID",
       "Authorization",
+      "X-Patient-Language",
+      "X-Audio-Duration-Seconds",
     ],
 
     exposedHeaders: [

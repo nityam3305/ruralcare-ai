@@ -4,7 +4,7 @@ import { canApplyConversationResponse, canResumeRoutineQuestions } from "../serv
 import { createEmergencyHandoffPayload, createRequiredHandoff, initiateEmergencyHandoff } from "../services/emergencyHandoff";
 import { createDraftId, saveAssessmentDraft } from "../services/assessmentDraft.js";
 import ConnectivityIndicator from "../components/ConnectivityIndicator.jsx";
-import { appendTranscript, createAudioRecorder, transcribeRecording } from "../services/transcriptionApi.js";
+import { createBrowserSpeechRecognition } from "../services/speechRecognition.js";
 import { createSpeechPlayback, isPatientFacingSpeechMessage } from "../services/speechPlayback.js";
 import { confirmComplaintFinding, extractInitialComplaint, pendingComplaintFindings, rejectComplaintFinding } from "../services/initialComplaint.js";
 import { commitAllVitals, commitVital, editVital, initializeVitalEntry } from "../services/vitalEntryState.js";
@@ -59,7 +59,7 @@ from "lucide-react";
 const STARTING_MESSAGES = {
     Gujarati: {
         originalText:
-            "નમસ્તે. આરોગ્યકર્મીને તમારી તકલીફ સમજવામાં મદદ કરવા માટે હું થોડા પ્રશ્નો પૂછીશ. આ કોઈ નિદાન નથી. આજે તમને શું તકલીફ છે?",
+            "નમસ્તે. તમારી તકલીફ વિશે હું થોડા પ્રશ્નો પૂછીશ, જેથી આરોગ્યકર્મીને યોગ્ય માહિતી મળી શકે. આ વાતચીત કોઈ નિદાન નથી. આજે તમને શું તકલીફ છે?",
 
         translatedText:
             "Namaste. I will ask a few questions to help the healthcare worker understand your symptoms. This is not a diagnosis. What is troubling you today?",
@@ -250,14 +250,12 @@ export default function ClinicalAssessment() {
         isListening,
         setIsListening,
     ] = useState(false);
-    const [recordingSeconds, setRecordingSeconds] = useState(0);
-    const [voiceUploading, setVoiceUploading] = useState(false);
-    const [voiceMetadata, setVoiceMetadata] = useState(null);
     const [speechState, setSpeechState] = useState({ status: "idle", messageId: null });
     const [emergencyHandoff, setEmergencyHandoff] = useState(previousDraft?.emergencyHandoff || null);
     const [handoffDestination, setHandoffDestination] = useState(previousDraft?.emergencyHandoff?.destinationType || "doctor");
     const [handoffNotes, setHandoffNotes] = useState(previousDraft?.emergencyHandoff?.notes || "");
     const [initialComplaintContext, setInitialComplaintContext] = useState(previousDraft?.initialComplaintContext || null);
+    const [conversationState, setConversationState] = useState(previousDraft?.conversationState || null);
     const [initialComplaintError, setInitialComplaintError] = useState("");
 
     const [
@@ -282,7 +280,6 @@ export default function ClinicalAssessment() {
 
     const recognitionRef =
         useRef(null);
-    const transcriptionAbortRef = useRef(null);
     const speechPlaybackRef = useRef(null);
     const conversationAbortRef = useRef(null);
     const requestGenerationRef = useRef(0);
@@ -325,8 +322,7 @@ export default function ClinicalAssessment() {
         requestGenerationRef.current += 1;
         conversationAbortRef.current?.abort();
         conversationAbortRef.current = null;
-        recognitionRef.current?.cancel?.();
-        transcriptionAbortRef.current?.abort();
+        recognitionRef.current?.stop?.();
         speechPlaybackRef.current?.stop();
         window.speechSynthesis?.cancel?.();
         // This effect atomically transitions the UI after a deterministic safety input change.
@@ -356,7 +352,6 @@ export default function ClinicalAssessment() {
         return () => {
             conversationAbortRef.current?.abort();
             recognitionRef.current?.dispose?.();
-            transcriptionAbortRef.current?.abort();
             speechPlaybackRef.current?.dispose();
             window.speechSynthesis?.cancel?.();
         };
@@ -378,6 +373,7 @@ export default function ClinicalAssessment() {
                 unmappedFindings,
                 emergencyHandoff,
                 initialComplaintContext,
+                conversationState,
                 draftId,
                 idempotencyKey: draftId,
             })
@@ -386,12 +382,13 @@ export default function ClinicalAssessment() {
             saveAssessmentDraft(user, {
                 draftId,
                 step: "clinical-assessment",
-                assessment: { patient, vitals, committedVitals, symptoms, conversation, unmappedFindings, emergencyHandoff, initialComplaintContext, draftId, idempotencyKey: draftId },
+                assessment: { patient, vitals, committedVitals, symptoms, conversation, conversationState, unmappedFindings, emergencyHandoff, initialComplaintContext, draftId, idempotencyKey: draftId },
             });
         }, 500);
         return () => window.clearTimeout(timer);
     }, [
         conversation,
+        conversationState,
         committedVitals,
         draftId,
         emergencyHandoff,
@@ -467,11 +464,9 @@ export default function ClinicalAssessment() {
 
             translatedText: "",
 
-            source: voiceMetadata ? "voice" : "typed",
+            source: "typed",
 
-            language: voiceMetadata?.language || patient.language || "English",
-
-            transcriptionMetadata: voiceMetadata,
+            language: patient.language || "English",
 
             questionKey: null,
 
@@ -488,7 +483,6 @@ export default function ClinicalAssessment() {
         );
 
         setMessageInput("");
-        setVoiceMetadata(null);
 
         const controller = new AbortController();
         conversationAbortRef.current?.abort();
@@ -510,6 +504,12 @@ export default function ClinicalAssessment() {
                     existingSymptoms:
                         symptoms,
 
+                    conversationState,
+
+                    initialComplaintContext,
+
+                    messageSource: patientEntry.source,
+
                     language:
                         patient.language ||
                         "English",
@@ -517,6 +517,8 @@ export default function ClinicalAssessment() {
                 });
 
             if (!canApplyConversationResponse({ requestGeneration, currentGeneration: requestGenerationRef.current, aborted: controller.signal.aborted })) return;
+
+            if (response.conversationState?.schemaVersion === 1) setConversationState(response.conversationState);
 
             const translatedPatientEntry = {
                 ...patientEntry,
@@ -585,7 +587,7 @@ export default function ClinicalAssessment() {
             if (response.safetyInterrupted === true) {
                 setSafetyPaused(true);
                 setInterruptionRules(Array.isArray(response.safety?.rules) ? response.safety.rules : []);
-                recognitionRef.current?.cancel?.();
+                recognitionRef.current?.stop?.();
                 window.speechSynthesis?.cancel?.();
             }
 
@@ -617,40 +619,30 @@ export default function ClinicalAssessment() {
     function commitVitalField(field) {
         setCommittedVitals((previous) => commitVital(previous, vitals, field));
     }
-    async function startListening() {
-        if (safetyPaused) return;
+    function startListening() {
+        if (safetyPaused || isListening) return;
         setVoiceError("");
-        if (!navigator.onLine) {
-            setVoiceError("Voice transcription is unavailable offline. Type the response instead.");
-            return;
-        }
-        const recorder = createAudioRecorder({
-            onState: (state) => setIsListening(state === "recording"),
-            onElapsed: setRecordingSeconds,
-            onError: (error) => setVoiceError(error.message),
-            onStopped: async ({ blob, durationSeconds }) => {
-                const controller = new AbortController();
-                transcriptionAbortRef.current = controller;
-                setVoiceUploading(true);
-                try {
-                    const result = await transcribeRecording({ blob, language: patient.language, durationSeconds, signal: controller.signal });
-                    setMessageInput((current) => appendTranscript(current, result.transcript));
-                    setVoiceMetadata({ provider: result.provider, confidence: result.confidence, language: result.language,
-                        durationSeconds, translatedText: result.translatedText || null, warnings: result.warnings || [] });
-                } catch (error) {
-                    if (error.name !== "AbortError") setVoiceError(`${error.message} Typed input remains available.`);
-                } finally {
-                    setVoiceUploading(false);
-                    transcriptionAbortRef.current = null;
-                }
+        recognitionRef.current?.dispose?.();
+        const recognition = createBrowserSpeechRecognition({
+            language: patient.language,
+            onStart: () => setIsListening(true),
+            onResult: (transcript) => setMessageInput(transcript),
+            onEnd: () => setIsListening(false),
+            onError: (message) => {
+                setVoiceError(message);
+                setIsListening(false);
             },
         });
-        recognitionRef.current = recorder;
+        if (!recognition) {
+            setVoiceError("Voice recognition unavailable. Text input remains available.");
+            return;
+        }
+        recognitionRef.current = recognition;
         try {
-            await recorder.start();
-        } catch (error) {
-            const denied = error?.name === "NotAllowedError" || error?.name === "SecurityError";
-            setVoiceError(`${denied ? "Microphone permission was denied." : error.message} Typed input remains available.`);
+            recognition.start();
+        } catch {
+            setVoiceError("Voice recognition unavailable. Text input remains available.");
+            setIsListening(false);
         }
     }
 
@@ -750,12 +742,8 @@ export default function ClinicalAssessment() {
     }
 
     function cancelListening() {
-        recognitionRef.current?.cancel?.();
-        transcriptionAbortRef.current?.abort();
+        recognitionRef.current?.stop?.();
         setIsListening(false);
-        setVoiceUploading(false);
-        setRecordingSeconds(0);
-        setVoiceMetadata(null);
     }
 
     function resumeRoutineQuestions() {
@@ -1046,7 +1034,7 @@ export default function ClinicalAssessment() {
                             <p className="mt-2 text-sm font-semibold">Patient: {patient.patientName || "Unregistered patient"}{patient.patientId ? ` · ${patient.patientId}` : ""}</p>
 
                             <p className="mt-1 text-sm">
-                                નિયમિત પ્રશ્નો રોકવામાં આવ્યા છે. તાત્કાલિક લાયક આરોગ્ય વ્યાવસાયિક દ્વારા મૂલ્યાંકન કરાવો. આ નિદાન નથી.
+                                નિયમિત પ્રશ્નો હાલ રોકવામાં આવ્યા છે. કૃપા કરીને લાયક આરોગ્યકર્મી પાસે તરત તપાસ કરાવો. આ નિદાન નથી.
                             </p>
                             <p className="mt-1 text-sm">
                                 Routine questions are paused. Obtain immediate assessment by a qualified healthcare professional. This is not a diagnosis.
@@ -1270,9 +1258,9 @@ export default function ClinicalAssessment() {
                                 </div>
                             )}
 
-                            {(isListening || voiceUploading) && (
+                            {isListening && (
                                 <div className="mb-3 flex items-center justify-between rounded-xl border border-blue-200 bg-blue-50 p-3 text-sm text-blue-800">
-                                    <span>{isListening ? `Recording ${recordingSeconds}s / 30s` : "Transcribing recording..."}</span>
+                                    <span>Listening...</span>
                                     <button type="button" onClick={cancelListening} className="font-semibold underline">Cancel</button>
                                 </div>
                             )}
@@ -1285,15 +1273,16 @@ export default function ClinicalAssessment() {
                                             ? stopListening
                                             : startListening
                                     }
-                                    disabled={safetyPaused || voiceUploading}
+                                    disabled={safetyPaused}
+                                    title={isListening ? "Stop listening" : "Start voice recognition"}
                                     className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-xl text-white transition ${isListening
                                         ? "animate-pulse bg-red-600"
                                         : "bg-blue-600 hover:bg-blue-700"
                                         }`}
                                     aria-label={
                                         isListening
-                                            ? "Stop recording"
-                                            : "Start recording"
+                                            ? "Stop voice recognition"
+                                            : "Start voice recognition"
                                     }
                                 >
                                     {isListening ? (
@@ -1335,7 +1324,6 @@ export default function ClinicalAssessment() {
                                     type="button"
                                     disabled={
                                         conversationLoading ||
-                                        voiceUploading ||
                                         safetyPaused ||
                                         !messageInput.trim()
                                     }

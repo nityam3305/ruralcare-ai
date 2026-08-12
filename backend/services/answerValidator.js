@@ -1,8 +1,10 @@
 import { normalizeClinicalText } from "../utils/textNormalizer.js";
+import { interpretContextualAnswer, validateNormalizedContextualValue } from "./contextualAnswerInterpreter.js";
 
 const NUMBER_WORDS = new Map([
   ["zero", 0], ["one", 1], ["two", 2], ["three", 3], ["four", 4],
   ["five", 5], ["six", 6], ["seven", 7], ["eight", 8], ["nine", 9], ["ten", 10],
+  ["be", 2], ["tran", 3],
   ["શૂન્ય", 0], ["એક", 1], ["બે", 2], ["ત્રણ", 3], ["ચાર", 4],
   ["પાંચ", 5], ["છ", 6], ["સાત", 7], ["આઠ", 8], ["નવ", 9], ["દસ", 10],
 ]);
@@ -14,6 +16,7 @@ const QUESTION_CUES = new Set([
 
 const BOOLEAN_FIELDS = new Set([
   "blood", "walkingDifficulty", "atRest", "radiation", "suddenOnset", "fainting",
+  "additionalSymptoms",
 ]);
 
 function clean(value) {
@@ -87,7 +90,7 @@ function normalizedNumberText(text) {
 
 function validateDuration(value) {
   const normalized = normalizedNumberText(value);
-  const range = normalized.match(/(?:^|\s)(\d+)\s*-\s*(\d+)\s*(days?|hours?|weeks?|months?)(?:\s|$)/i);
+  const range = normalized.match(/(?:^|\s)(\d+)(?:\s*-\s*|\s+)(\d+)\s*(days?|hours?|weeks?|months?)(?:\s|$)/i);
   if (range) {
     const min = Number(range[1]);
     const max = Number(range[2]);
@@ -164,6 +167,17 @@ export function validateFieldAnswer({ field, patientText, modelValue = null }) {
     value !== null && value !== undefined && value !== "" && values.indexOf(value) === index
   );
   for (const candidate of candidates) {
+    if (candidate && typeof candidate === "object" && !Array.isArray(candidate)) {
+      const structured = validateNormalizedContextualValue(field, candidate);
+      if (structured.valid) return structured;
+      continue;
+    }
+    const contextual = interpretContextualAnswer({
+      questionKey: `symptom:context:${field}`,
+      questionType: field,
+      rawAnswer: candidate,
+    });
+    if (contextual.recognized) return { valid: true, value: contextual.value };
     let value = null;
     if (field === "duration") value = validateDuration(candidate);
     else if (field === "severity") value = validateSeverity(candidate);
@@ -200,6 +214,9 @@ export function getPreviousQuestionTarget(conversation = []) {
     const parts = key.split(":");
     if (parts[0] === "symptom" && parts.length >= 3) {
       return { questionKey: key, symptomId: parts[1], field: parts.slice(2).join(":") };
+    }
+    if (key === "general:additionalSymptoms") {
+      return { questionKey: key, symptomId: null, field: "additionalSymptoms" };
     }
     return { questionKey: key, symptomId: null, field: null };
   }

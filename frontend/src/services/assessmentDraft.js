@@ -25,6 +25,7 @@ function safeAssessment(value) {
     unmappedFindings: Array.isArray(value.unmappedFindings) ? value.unmappedFindings : [],
     conversation: Array.isArray(value.conversation) ? value.conversation : [],
     conversationMetadata: value.conversationMetadata && typeof value.conversationMetadata === "object" ? value.conversationMetadata : null,
+    conversationState: value.conversationState && typeof value.conversationState === "object" && value.conversationState.schemaVersion === 1 ? value.conversationState : null,
     provisionalWarnings: Array.isArray(value.provisionalWarnings) ? value.provisionalWarnings : [],
     emergencyInterruption: value.emergencyInterruption === true,
     immediateSafety: value.immediateSafety && typeof value.immediateSafety === "object" ? value.immediateSafety : null,

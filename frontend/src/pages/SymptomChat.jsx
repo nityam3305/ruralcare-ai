@@ -141,7 +141,7 @@ function SymptomCard({ symptom }) {
 const DEMO_STEPS = [
   {
     assistantMessage:
-      "તમારો તાવ કેટલા દિવસથી છે?",
+      "તમને કેટલા સમયથી તાવ છે?",
     symptoms: [
       {
         id: "fever",
@@ -165,7 +165,7 @@ const DEMO_STEPS = [
 
   {
     assistantMessage:
-      "તમારો તાવ કેટલો ગંભીર છે? હળવો, મધ્યમ કે ગંભીર?",
+      "તાવ હળવો છે, મધ્યમ છે કે વધારે છે?",
     symptoms: [
       {
         id: "fever",
@@ -228,7 +228,7 @@ const DEMO_STEPS = [
 
   {
     assistantMessage:
-      "આભાર. જરૂરી માહિતી એકત્રિત થઈ ગઈ છે. હવે નર્સ તમારી તપાસ કરશે.",
+      "આભાર. જરૂરી માહિતી નોંધાઈ ગઈ છે. હવે નર્સ તમારી તપાસ કરશે.",
     symptoms: [
       {
         id: "fever",
@@ -308,7 +308,7 @@ export default function SymptomChat() {
     createMessage({
       role: "assistant",
       content:
-        "નમસ્તે. હું નર્સને તમારી તકલીફ સમજવામાં મદદ કરવા માટે થોડા પ્રશ્નો પૂછીશ. આ કોઈ નિદાન નથી. આજે તમને શું તકલીફ છે?",
+        "નમસ્તે. તમારી તકલીફ વિશે હું થોડા પ્રશ્નો પૂછીશ, જેથી નર્સને યોગ્ય માહિતી મળી શકે. આ વાતચીત કોઈ નિદાન નથી. આજે તમને શું તકલીફ છે?",
       questionKey: "general:initial",
       questionType: "general",
     }),

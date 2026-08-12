@@ -28,6 +28,7 @@ export function createSpeechPlayback({ synth = globalThis.speechSynthesis, Utter
   onState = () => {} } = {}) {
   let activeId = null;
   let status = "idle";
+  let voices = Array.from(synth?.getVoices?.() || []);
 
   function update(nextStatus, messageId = activeId) {
     status = nextStatus;
@@ -40,12 +41,23 @@ export function createSpeechPlayback({ synth = globalThis.speechSynthesis, Utter
     update("idle", null);
   }
 
+  const refreshVoices = () => {
+    voices = Array.from(synth?.getVoices?.() || []);
+    if (status === "unavailable" && voices.length > 0) update("idle", null);
+  };
+  synth?.addEventListener?.("voiceschanged", refreshVoices);
+
   function play({ messageId, text, language }) {
     const languageTag = mapSpeechLanguage(language);
     if (!synth || !Utterance) return { ok: false, error: "Voice playback is unavailable in this browser." };
     if (!languageTag) return { ok: false, error: "Voice playback is unavailable for the selected language." };
-    const voice = selectCompatibleVoice(Array.from(synth.getVoices?.() || []), languageTag);
-    if (!voice) return { ok: false, error: "A compatible voice is not installed for the selected language." };
+    refreshVoices();
+    const voice = selectCompatibleVoice(voices, languageTag);
+    if (!voice) {
+      update("unavailable", messageId);
+      const languageName = typeof language === "string" && language.trim() ? language.trim() : "Selected-language";
+      return { ok: false, error: `${languageName} voice is not available on this device.` };
+    }
     const cleanText = typeof text === "string" ? text.trim().slice(0, 1200) : "";
     if (!cleanText) return { ok: false, error: "There is no patient-facing text to play." };
 
@@ -57,7 +69,7 @@ export function createSpeechPlayback({ synth = globalThis.speechSynthesis, Utter
     utterance.onpause = () => update("paused", messageId);
     utterance.onresume = () => update("playing", messageId);
     utterance.onend = () => { activeId = null; update("idle", null); };
-    utterance.onerror = () => { activeId = null; update("idle", null); };
+    utterance.onerror = () => { activeId = null; update("error", null); };
     activeId = messageId;
     update("loading", messageId);
     synth.speak(utterance);
@@ -72,5 +84,10 @@ export function createSpeechPlayback({ synth = globalThis.speechSynthesis, Utter
     if (activeId && status === "paused") synth?.resume?.();
   }
 
-  return { play, pause, resume, stop, dispose: stop, getState: () => ({ activeId, status }) };
+  function dispose() {
+    synth?.removeEventListener?.("voiceschanged", refreshVoices);
+    stop();
+  }
+
+  return { play, pause, resume, stop, dispose, refreshVoices, getState: () => ({ activeId, status }) };
 }

@@ -3,6 +3,32 @@ import test from "node:test";
 
 import { analyzeQuestionEcho, validateFieldAnswer } from "./answerValidator.js";
 
+test("Romanized Gujarati approximate duration ranges resolve on the first answer", () => {
+  for (const patientText of ["2-3 divas", "2 3 divas", "be tran divas", "be tran divas thi"]) {
+    assert.deepEqual(validateFieldAnswer({ field: "duration", patientText }), { valid: true, value: "2-3 days" }, patientText);
+  }
+});
+
+test("Romanized Gujarati high-severity variants canonicalize to severe", () => {
+  for (const patientText of ["vadhare", "vadhaare", "vadhare che", "bahu vadhare", "bau vadhare"]) {
+    assert.deepEqual(validateFieldAnswer({ field: "severity", patientText }), { valid: true, value: "severe" }, patientText);
+  }
+});
+
+test("contextual numeric frequency accepts language-light counts and ranges", () => {
+  for (const [patientText, value] of [["6 vaar", 6], ["roj 6 vaar", 6], ["six times", 6],
+    ["4-5 vaar", { type: "range", min: 4, max: 5, unit: "times_per_day" }],
+    ["5 thi 6 vaar", { type: "range", min: 5, max: 6, unit: "times_per_day" }]]) {
+    assert.deepEqual(validateFieldAnswer({ field: "frequency", patientText }), { valid: true, value }, patientText);
+  }
+});
+
+test("validated structured contextual values survive scalar answer validation", () => {
+  const range = { type: "range", min: 5, max: 6, unit: "times_per_day" };
+  assert.deepEqual(validateFieldAnswer({ field: "frequency", patientText: "unseen freeform", modelValue: range }),
+    { valid: true, value: range });
+});
+
 const durationQuestion = {
   role: "assistant",
   content: "તમને તાવ કેટલા દિવસથી છે?",
@@ -64,6 +90,13 @@ test("numeric frequency retains precedence and qualitative words stay field-spec
   }
   assert.equal(validateFieldAnswer({ field: "duration", patientText: "બહુ વાર" }).valid, false);
   assert.equal(validateFieldAnswer({ field: "severity", patientText: "બહુ વાર" }).valid, false);
+});
+
+test("contextual boolean fields preserve recognized false values structurally", () => {
+  for (const field of ["blood", "currentStatus", "additionalSymptoms"]) {
+    assert.deepEqual(validateFieldAnswer({ field, patientText: "no" }),
+      { valid: true, value: false }, field);
+  }
 });
 
 test("irrelevant Gujarati question is not accepted as duration", () => {
