@@ -100,10 +100,6 @@ function isNegated(
   text,
   alias
 ) {
-  if (containsPhrase(text, "not")) {
-    return true;
-  }
-
   const aliasIndex =
     findPhraseIndex(
       text,
@@ -113,6 +109,9 @@ function isNegated(
   if (aliasIndex < 0) {
     return false;
   }
+
+  const followingText = text.slice(aliasIndex + normalizeClinicalText(alias).length).trim();
+  if (/^(?:\w+\s+){0,2}not(?:\s|$)/iu.test(followingText)) return true;
 
   const precedingText =
     text
@@ -144,6 +143,12 @@ function isNegated(
 
 function extractDuration(text) {
   const durationPatterns = [
+    /\b(\d+\s*-\s*\d+\s*(?:days|hours|weeks|months))\b/i,
+
+    /\b(since yesterday)\b/i,
+
+    /\b(\d+\s*(?:days|hours|weeks|months))\b/i,
+
     /\b(?:for|since)\s+(\d+\s*(?:minute|minutes|hour|hours|day|days|week|weeks|month|months|year|years))\b/i,
 
     /\b(\d+\s*(?:minute|minutes|hour|hours|day|days|week|weeks|month|months|year|years))\b/i,
@@ -175,6 +180,16 @@ function extractDuration(text) {
   }
 
   return null;
+}
+
+function durationMetadata(duration, text) {
+  if (!duration) return /\b(?:long time|bau time|ghana time)\b/i.test(text)
+    ? { kind: "vague", value: null, unit: null, min: null, max: null, qualifier: "uncertain" }
+    : null;
+  const range = duration.match(/^(\d+)\s*-\s*(\d+)\s*(day|days|hour|hours|week|weeks|month|months)$/i);
+  if (range) return { kind: "range", value: null, unit: range[3].toLowerCase().replace(/s$/, ""), min: Number(range[1]), max: Number(range[2]), qualifier: "approximate" };
+  if (/^(?:since )?(?:yesterday|today|last night|this morning)$/i.test(duration)) return { kind: "relative", value: duration, unit: null, min: null, max: null, qualifier: null };
+  return { kind: "exact", value: duration, unit: null, min: null, max: null, qualifier: null };
 }
 
 function extractSeverity(text) {
@@ -416,6 +431,8 @@ function createSymptom({
 
     duration,
 
+    durationMetadata: durationMetadata(duration, text),
+
     severity,
 
     confidence:
@@ -431,6 +448,12 @@ function createSymptom({
     source: "deterministic",
 
     attributes,
+
+    uncertain: /\b(?:maybe|perhaps|not sure|long time|bau time|ghana time)\b/i.test(text) || /\b\d+\s*-\s*\d+\b/.test(text),
+
+    temporalStatus: /\b(?:had|was|were|earlier|morning|yesterday|last night|hati|tha|thi)\b/i.test(text) || /(?:હતું|હતી|था|थी)/u.test(text)
+      ? "historical"
+      : "current",
   };
   return applyEvidenceState(symptom, createEvidence({
     symptomId: symptom.id,
@@ -583,7 +606,9 @@ export function extractSymptoms({
   const extractedById =
     new Map();
 
+  let previousClauseIds = [];
   for (const clause of splitClinicalClauses(patientMessage)) {
+    const clauseIds = [];
     for (const catalogEntry of Object.values(SYMPTOM_CATALOG)) {
       const matchedAlias = catalogEntry.aliases
         .map(normalizeClinicalText)
@@ -592,15 +617,39 @@ export function extractSymptoms({
 
       if (!matchedAlias) continue;
 
-      extractedById.set(catalogEntry.id, createSymptom({
+      clauseIds.push(catalogEntry.id);
+
+      const created = createSymptom({
         catalogEntry,
         alias: matchedAlias,
         text: clause,
         originalText: patientMessage,
         messageId,
         timestamp,
-      }));
+      });
+      if (/(?:\b(?:had|was|hati|tha|thi|pehle|morning)\b|હતું|હતી|था|थी).*\bnow\b.*\bnot\b/iu.test(clause)) {
+        created.present = false;
+        created.temporalStatus = "historical";
+        if (created.evidence) created.evidence = { ...created.evidence, present: false };
+      }
+      extractedById.set(catalogEntry.id, created);
     }
+    if (clauseIds.length === 0 && /\bnow\b/i.test(clause) && containsPhrase(clause, "not")) {
+      for (const symptomId of previousClauseIds) {
+        const existing = extractedById.get(symptomId);
+        if (existing) extractedById.set(symptomId, { ...existing, present: false, temporalStatus: "historical", evidence: { ...existing.evidence, present: false } });
+      }
+    }
+    if (clauseIds.length === 0 && /\b(?:now|have)\b/i.test(clause) && !containsPhrase(clause, "not") && /\b(?:start|thay|thai|che|chhe|hai)\b/i.test(clause)) {
+      for (const symptomId of previousClauseIds) {
+        const existing = extractedById.get(symptomId);
+        if (existing) extractedById.set(symptomId, applyEvidenceState(
+          { ...existing, present: true, temporalStatus: "current" },
+          createEvidence({ symptomId, present: true, origin: "patient", extractionMethod: "deterministic", originalText: patientMessage, normalizedText: normalizeClinicalText(patientMessage), messageId, timestamp, confidence: existing.confidence })
+        ));
+      }
+    }
+    if (clauseIds.length > 0) previousClauseIds = clauseIds;
   }
 
   const extractedSymptoms = Array.from(extractedById.values());

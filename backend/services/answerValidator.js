@@ -87,6 +87,14 @@ function normalizedNumberText(text) {
 
 function validateDuration(value) {
   const normalized = normalizedNumberText(value);
+  const range = normalized.match(/(?:^|\s)(\d+)\s*-\s*(\d+)\s*(days?|hours?|weeks?|months?)(?:\s|$)/i);
+  if (range) {
+    const min = Number(range[1]);
+    const max = Number(range[2]);
+    if (Number.isFinite(min) && Number.isFinite(max) && min >= 0 && max >= min) {
+      return `${min}-${max} ${range[3].toLowerCase().replace(/s$/, "")}s`;
+    }
+  }
   const relative = [
     [/(?:^|\s)(?:ગઈકાલથી|ગઇકાલથી|yesterday)(?:\s|$)/, "since yesterday"],
     [/(?:^|\s)(?:આજથી|today)(?:\s|$)/, "since today"],
