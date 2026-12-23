@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { ArrowLeft, ChevronDown, ChevronUp, ScrollText, Search } from "lucide-react";
 import { useNavigate } from "react-router-dom";
+import { safeUxError } from "../services/uxMessages.js";
 import { fetchAdminAuditLog } from "../services/adminAuditLog.js";
 
 const EVENT_LABELS = {
@@ -21,14 +22,14 @@ export default function AdminAuditLog() {
   async function load(nextFilters) {
     setStatus({ loading: true, error: "" });
     try { setResult(await fetchAdminAuditLog(nextFilters)); setStatus({ loading: false, error: "" }); }
-    catch (error) { setStatus({ loading: false, error: error.message }); }
+    catch { setStatus({ loading: false, error: safeUxError("activity") }); }
   }
 
   useEffect(() => {
     let active = true;
     fetchAdminAuditLog({ search: "", eventType: "", actor: "", limit: 50, offset: 0 })
       .then((data) => { if (active) { setResult(data); setStatus({ loading: false, error: "" }); } })
-      .catch((error) => { if (active) setStatus({ loading: false, error: error.message }); });
+      .catch(() => { if (active) setStatus({ loading: false, error: safeUxError("activity") }); });
     return () => { active = false; };
   }, []);
 

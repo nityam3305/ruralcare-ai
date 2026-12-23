@@ -3,19 +3,20 @@ import { useNavigate } from "react-router-dom";
 import { useAuth } from "../context/AuthContext.jsx";
 import { createCareOrder, fetchCareOrders, updateCareTask } from "../services/careOrders.js";
 import ConnectivityIndicator from "../components/ConnectivityIndicator.jsx";
+import { safeUxError } from "../services/uxMessages.js";
 
 const EMPTY = { assessmentId: "", orderType: "general-nursing", title: "", instructions: "", medicationName: "", dose: "", route: "", dueAt: "" };
 export default function CareTasks() {
   const { user } = useAuth(); const navigate = useNavigate();
   const [orders, setOrders] = useState([]); const [error, setError] = useState(""); const [busy, setBusy] = useState(""); const [form, setForm] = useState(EMPTY);
-  async function load() { try { setOrders(await fetchCareOrders({ history: true })); setError(""); } catch (e) { setError(e.message); } }
+  async function load() { try { setOrders(await fetchCareOrders({ history: true })); setError(""); } catch { setError(safeUxError("clinical")); } }
   useEffect(() => {
     // Initial care-task loading is owned by this mount effect.
     // eslint-disable-next-line react-hooks/set-state-in-effect
     load();
   }, []);
-  async function create(event) { event.preventDefault(); if (busy) return; setBusy("create"); try { await createCareOrder({ ...form, schedule: { kind: form.dueAt ? "scheduled" : "as-directed", dueAt: form.dueAt || null }, priority: "routine", idempotencyKey: `${form.assessmentId}-${Date.now()}` }); setForm(EMPTY); await load(); } catch (e) { setError(e.message); } finally { setBusy(""); } }
-  async function act(order, action) { if (busy) return; const doubleCheck = order.requiresDoubleCheck && action === "completed" ? window.confirm("Confirm the required second check was performed. This does not verify compatibility.") : false; if (order.requiresDoubleCheck && action === "completed" && !doubleCheck) return; setBusy(order.id); try { await updateCareTask(order.id, { action, doubleCheckAcknowledged: doubleCheck, note: "" }); await load(); } catch (e) { setError(e.message); } finally { setBusy(""); } }
+  async function create(event) { event.preventDefault(); if (busy) return; setBusy("create"); try { await createCareOrder({ ...form, schedule: { kind: form.dueAt ? "scheduled" : "as-directed", dueAt: form.dueAt || null }, priority: "routine", idempotencyKey: `${form.assessmentId}-${Date.now()}` }); setForm(EMPTY); await load(); } catch { setError(safeUxError("clinical")); } finally { setBusy(""); } }
+  async function act(order, action) { if (busy) return; const doubleCheck = order.requiresDoubleCheck && action === "completed" ? window.confirm("Confirm the required second check was performed. This does not verify compatibility.") : false; if (order.requiresDoubleCheck && action === "completed" && !doubleCheck) return; setBusy(order.id); try { await updateCareTask(order.id, { action, doubleCheckAcknowledged: doubleCheck, note: "" }); await load(); } catch { setError(safeUxError("clinical")); } finally { setBusy(""); } }
   const input = "rounded-lg border border-slate-300 bg-white p-2";
   return <main className="min-h-screen bg-slate-50 p-4 sm:p-6"><div className="mx-auto max-w-6xl space-y-5">
     <header className="rounded-2xl border border-slate-200 bg-white p-5"><button onClick={() => navigate("/dashboard")} className="text-sm font-semibold text-blue-700">← Dashboard</button><div className="mt-3 flex justify-between"><div><h1 className="text-2xl font-bold">Care Tasks / Nurse Reminders</h1><p className="text-sm text-slate-600">Tasks originate only from authenticated doctor orders.</p></div><ConnectivityIndicator /></div></header>

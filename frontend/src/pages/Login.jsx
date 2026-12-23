@@ -226,8 +226,8 @@ function Login() {
             <ShieldCheck className="h-5 w-5 shrink-0 text-blue-600" />
 
             <p className="text-xs leading-5 text-slate-500">
-              This is a demonstration authentication system
-              for the RuralCare AI hackathon prototype.
+              Authorized hospital staff only. Clinical actions are recorded
+              under the signed-in staff identity.
             </p>
           </div>
         </div>

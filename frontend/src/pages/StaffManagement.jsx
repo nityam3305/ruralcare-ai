@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { ArrowLeft, Building2, UserPlus, Users } from "lucide-react";
 import { useNavigate } from "react-router-dom";
+import { safeUxError } from "../services/uxMessages.js";
 import { createStaff, fetchHospitalProfile, fetchStaff, saveHospitalProfile, setStaffActive } from "../services/staffManagement.js";
 
 export default function StaffManagement() {
@@ -14,7 +15,7 @@ export default function StaffManagement() {
     let active = true;
     Promise.all([fetchStaff(), fetchHospitalProfile()]).then(([staffResult, hospitalResult]) => {
       if (active) { setStaff(staffResult); setHospital(hospitalResult); setStatus({ loading: false, error: "", message: "" }); }
-    }).catch((error) => active && setStatus({ loading: false, error: error.message, message: "" }));
+    }).catch(() => active && setStatus({ loading: false, error: safeUxError("staff"), message: "" }));
     return () => { active = false; };
   }, []);
 
@@ -26,20 +27,20 @@ export default function StaffManagement() {
       setStaff((previous) => [...previous, created].sort((a, b) => a.displayName.localeCompare(b.displayName)));
       setForm({ username: "", displayName: "", role: "nurse", password: "" });
       setStatus({ loading: false, error: "", message: "Staff account created." });
-    } catch (error) { setStatus({ loading: false, error: error.message, message: "" }); }
+    } catch { setStatus({ loading: false, error: safeUxError("staff"), message: "" }); }
   }
 
   async function toggleStaff(item) {
     try {
       const updated = await setStaffActive(item.staffId, !item.active);
       setStaff((previous) => previous.map((candidate) => candidate.staffId === updated.staffId ? updated : candidate));
-    } catch (error) { setStatus({ loading: false, error: error.message, message: "" }); }
+    } catch { setStatus({ loading: false, error: safeUxError("staff"), message: "" }); }
   }
 
   async function submitHospital(event) {
     event.preventDefault();
     try { setHospital(await saveHospitalProfile(hospital)); setStatus({ loading: false, error: "", message: "Hospital profile saved." }); }
-    catch (error) { setStatus({ loading: false, error: error.message, message: "" }); }
+    catch { setStatus({ loading: false, error: safeUxError("staff"), message: "" }); }
   }
 
   return <main className="min-h-screen bg-slate-50 px-4 py-8 sm:px-6">

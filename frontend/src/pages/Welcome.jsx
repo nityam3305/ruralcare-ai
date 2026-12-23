@@ -91,7 +91,7 @@ function Welcome() {
                       </p>
                     </div>
                   </div>
-                  <span className="font-bold text-red-600">02</span>
+                  <span className="text-sm font-bold text-red-600">Immediate</span>
                 </div>
 
                 <div className="flex items-center justify-between rounded-xl border border-orange-100 bg-orange-50 p-4">
@@ -104,7 +104,7 @@ function Welcome() {
                       </p>
                     </div>
                   </div>
-                  <span className="font-bold text-orange-600">04</span>
+                  <span className="text-sm font-bold text-orange-600">Priority</span>
                 </div>
 
                 <div className="flex items-center justify-between rounded-xl border border-yellow-100 bg-yellow-50 p-4">
@@ -117,7 +117,7 @@ function Welcome() {
                       </p>
                     </div>
                   </div>
-                  <span className="font-bold text-yellow-600">07</span>
+                  <span className="text-sm font-bold text-yellow-700">Review</span>
                 </div>
 
                 <div className="flex items-center justify-between rounded-xl border border-green-100 bg-green-50 p-4">
@@ -130,7 +130,7 @@ function Welcome() {
                       </p>
                     </div>
                   </div>
-                  <span className="font-bold text-green-600">12</span>
+                  <span className="text-sm font-bold text-green-600">Routine</span>
                 </div>
               </div>
 
