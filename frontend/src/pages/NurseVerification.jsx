@@ -12,6 +12,7 @@ import { useAuth } from "../context/AuthContext.jsx";
 import { saveAssessmentDraft } from "../services/assessmentDraft.js";
 import ConnectivityIndicator from "../components/ConnectivityIndicator.jsx";
 import { useState } from "react";
+import { formatClinicalValue } from "../services/uxMessages.js";
 import { confirmComplaintFinding, pendingComplaintFindings, rejectComplaintFinding } from "../services/initialComplaint.js";
 import { mergeStructuredSymptoms } from "../services/symptomState.js";
 
@@ -344,7 +345,7 @@ function NurseVerification() {
               <p className="mt-1 text-xs text-blue-800">These provisional findings are excluded from triage until confirmed.</p>
               <div className="mt-3 space-y-2">{pendingComplaintFindings(initialComplaintContext).map((finding) => (
                 <div key={finding.id} className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-white p-3 text-sm">
-                  <span><b>{finding.name || finding.id}</b>{finding.duration ? ` · ${finding.duration}` : " · duration unspecified"}</span>
+                  <span><b>{finding.name || finding.id}</b>{finding.duration ? ` · ${formatClinicalValue("duration", finding.duration)}` : " · duration unspecified"}</span>
                   <span className="flex gap-2"><button type="button" onClick={() => confirmInitialFinding(finding.id)} className="rounded-lg bg-blue-700 px-3 py-1.5 font-semibold text-white">Confirm</button><button type="button" onClick={() => rejectInitialFinding(finding.id)} className="rounded-lg border border-slate-300 px-3 py-1.5 font-semibold">Reject</button></span>
                 </div>
               ))}</div>

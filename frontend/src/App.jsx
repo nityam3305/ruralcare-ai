@@ -15,7 +15,6 @@ import NewPatientAssessment from "./pages/NewPatientAssessment";
 import ClinicalAssessment from "./pages/ClinicalAssessment";
 import NurseVerification from "./pages/NurseVerification";
 import TriageResult from "./pages/TriageResult";
-import SymptomChat from "./pages/SymptomChat";
 import DoctorReview from "./pages/DoctorReview";
 import CompletedAssessments from "./pages/CompletedAssessments";
 import StaffManagement from "./pages/StaffManagement";
@@ -82,7 +81,7 @@ function App() {
         />
         <Route
           path="/symptom-chat" 
-          element={<SymptomChat />} />
+          element={<ClinicalAssessment />} />
         <Route
           path="/nurse-verification"
           element={<NurseVerification />} />

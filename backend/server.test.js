@@ -84,6 +84,17 @@ test("HTTP authentication rejects missing, malformed, tampered and expired token
   assert.equal((await request("/api/queue", { token: expired })).status, 401);
 });
 
+test("public health is minimal and diagnostic AI endpoints require an administrator", async () => {
+  const health = await request("/api/health");
+  assert.equal(health.status, 200);
+  assert.deepEqual(await health.json(), { success: true, status: "healthy" });
+  assert.equal((await request("/api/health/details")).status, 401);
+  assert.equal((await request("/api/health/details", { token: tokens["nurse-a"] })).status, 403);
+  assert.equal((await request("/api/ollama")).status, 401);
+  assert.equal((await request("/api/ollama/test", { method: "POST" })).status, 401);
+  assert.equal((await request("/api/ollama/test", { token: tokens["doctor-a"], method: "POST" })).status, 403);
+});
+
 test("invalid usernames and passwords return the same generic login response", async () => {
   const missingUser = await request("/api/auth/login", { method: "POST", body: { username: "absent", password: "wrong" } });
   const wrongPassword = await request("/api/auth/login", { method: "POST", body: { username: "nurse-a", password: "wrong" } });
@@ -294,6 +305,38 @@ test("nurse can create a conversation turn and owned clinical assessment", async
   assert.equal(persisted.assessment.hospitalId, "hospital-a");
   assert.equal(persisted.assessment.createdByStaffId, "nurse-a");
   assert.match(persisted.assessment.patient.patientId, /^RCP-[0-9a-f-]{36}$/);
+});
+
+test("patient follow-up triggers a critical handoff through real HTTP routes", async () => {
+  const symptom = { id: "headache", name: "Headache", present: true, severity: "severe", duration: null, attributes: {} };
+  const question = { role: "assistant", content: "How long have you had the headache?", questionKey: "symptom:headache:duration" };
+  const first = await request("/api/conversation/turn", { token: tokens["nurse-a"], method: "POST", body: {
+    patient: { language: "English" }, patientMessage: "I don't remember exactly, a few days", conversation: [question], existingSymptoms: [symptom],
+  } });
+  assert.equal(first.status, 200);
+  const duration = await first.json();
+  assert.equal(duration.symptoms[0].duration, "a few days");
+  assert.equal(duration.questionKey, "symptom:headache:suddenOnset");
+  const conversation = [question, { role: "patient", content: "a few days" },
+    { role: "assistant", content: duration.assistantMessage, questionKey: duration.questionKey }];
+  const second = await request("/api/conversation/turn", { token: tokens["nurse-a"], method: "POST", body: {
+    patient: { language: "English" }, patientMessage: "yeah", conversation, existingSymptoms: duration.symptoms,
+  } });
+  assert.equal(second.status, 200);
+  const emergency = await second.json();
+  assert.equal(emergency.safetyInterrupted, true);
+  assert.ok(emergency.safety.rules.some((rule) => rule.id === "CRITICAL_SUDDEN_SEVERE_HEADACHE"));
+  assert.equal(emergency.questionKey, null);
+  const handoff = await request("/api/clinical-reasoning", { token: tokens["nurse-a"], method: "POST", body: {
+    emergencyInterruption: true, idempotencyKey: "sudden-headache-synthetic-test-123", patient: originalRecord.patient,
+    vitals: {}, symptoms: emergency.symptoms, conversation,
+    emergencyHandoff: { status: "initiated", destinationType: "doctor" },
+  } });
+  assert.equal(handoff.status, 200);
+  const result = await handoff.json();
+  assert.equal(result.triageResult.priority, "Critical");
+  assert.ok(result.triageResult.triggeredRules.some((rule) => rule.id === "CRITICAL_SUDDEN_SEVERE_HEADACHE"));
+  assert.equal(result.hospitalId, "hospital-a");
 });
 
 test("critical emergency handoff permits partial nurse submission, skips AI, and enters hospital queue", async () => {

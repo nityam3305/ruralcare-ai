@@ -2,6 +2,12 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { formatClinicalFieldName, formatClinicalTimestamp, formatClinicalValue, safeUxError } from "./uxMessages.js";
 
+test("structured duration and frequency values display without object coercion", () => {
+  assert.equal(formatClinicalValue("duration", { type: "approximate", value: 4, unit: "days" }), "About 4 days");
+  assert.equal(formatClinicalValue("duration", { type: "vague", value: "a few days" }), "a few days");
+  assert.equal(formatClinicalValue("frequency", { type: "range", min: 2, max: 3, unit: "times_per_day" }), "2–3 times per day");
+});
+
 test("patient-visible errors never expose transport or provider details", () => {
   for (const area of ["history", "assessment", "activity", "staff", "clinical", "unknown"]) {
     assert.doesNotMatch(safeUxError(area), /HTTP|JSON|provider|ECONN|fetch|stack/i);

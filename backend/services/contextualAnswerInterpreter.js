@@ -19,8 +19,13 @@ function normalizedNumberText(rawAnswer) {
 
 function contextualFrequency(rawAnswer) {
   const text = normalizedNumberText(rawAnswer);
+  if (/\b(?:not|no|never)\s+(?:once|twice|\d+)\b/i.test(text)) return result(false);
+  // A time span is not a frequency: "two days" and "twice in three days"
+  // cannot be safely converted into occurrences per day.
+  if (/\b(?:minutes?|hours?|days?|weeks?|months?|years?)\b/i.test(text) &&
+      !/\b(?:per|a|each|every)\s+day\b/i.test(text)) return result(false);
   const numbers = [...text.matchAll(/\d+/g)].map((match) => Number(match[0]));
-  if (numbers.length === 2 && numbers[0] >= 0 && numbers[1] >= numbers[0]) {
+  if (numbers.length === 2 && /\d\s*(?:-|to|thi)\s*\d/i.test(text) && numbers[0] >= 0 && numbers[1] >= numbers[0]) {
     return result(true, { type: "range", min: numbers[0], max: numbers[1], unit: "times_per_day" }, 1, "deterministic");
   }
   if (numbers.length === 1 && Number.isFinite(numbers[0])) return result(true, numbers[0], 1, "deterministic");
@@ -29,6 +34,13 @@ function contextualFrequency(rawAnswer) {
 
 function contextualDuration(rawAnswer) {
   const text = normalizedNumberText(rawAnswer);
+  if (/\b(?:not|no|never|isnt|wasnt)\s+(?:about\s+|around\s+)?(?:a\s+)?(?:few|1|one)\s+(?:minutes?|hours?|days?|weeks?|months?|years?)\b/i.test(text)) return result(false);
+  const vague = text.match(/\b(?:a\s+)?few\s+(minutes?|hours?|days?|weeks?|months?|years?)\b/i);
+  if (vague) return result(true, `a few ${vague[1].toLowerCase().replace(/s$/, "")}s`, 0.9, "deterministic");
+  const approximate = text.match(/\b(?:a|an|one|1)\s+(minute|hour|day|week|month|year)\b/i);
+  if (approximate && /\b(?:probably|perhaps|maybe|about|around|roughly|approximately)\b/i.test(text)) {
+    return result(true, `about 1 ${approximate[1].toLowerCase()}`, 0.9, "deterministic");
+  }
   const range = text.match(/(?:^|\s)(\d+)(?:\s*-\s*|\s+)(\d+)\s*(minutes?|hours?|days?|weeks?|months?|years?)(?:\s|$)/i);
   if (range) {
     const min = Number(range[1]); const max = Number(range[2]);
@@ -46,21 +58,28 @@ function contextualDuration(rawAnswer) {
 }
 
 function contextualSeverity(rawAnswer) {
-  const words = normalizeClinicalText(rawAnswer).split(/\s+/);
-  for (const value of ["mild", "moderate", "severe"]) if (words.includes(value)) return result(true, value, 0.98, "deterministic");
+  const text = normalizeClinicalText(rawAnswer);
+  const words = text.split(/\s+/);
+  const matches = ["mild", "moderate", "severe"].filter((value) => words.includes(value));
+  // A keyword alone cannot resolve negation or contrasts such as "not severe"
+  // and "mild yesterday but severe now". Ask the provider or clarify instead.
+  if (matches.length !== 1 || /\b(?:not|no|never|isnt|isn't|wasnt|wasn't|neither|but|however|than)\b/i.test(text)) return result(false);
+  if (matches.length === 1) return result(true, matches[0], 0.98, "deterministic");
   return result(false);
 }
 
 function contextualBoolean(rawAnswer, allowEmbeddedNegative = false) {
   const text = normalizeClinicalText(rawAnswer).replace(/\|/g, " ").trim();
-  if (/^(?:yes|ha|haan|present)$/.test(text)) return result(true, true, 0.98, "deterministic");
-  if (/^(?:no|not|na|nathi|nahi|nahin|absent)$/.test(text) ||
+  if (/\b(?:not sure|not certain|dont know|do not know|unsure|uncertain|maybe|perhaps)\b/i.test(text)) return result(false);
+  if (/^(?:yes+|yeah+|yep+|yup+|ha|haan|present)$/.test(text)) return result(true, true, 0.98, "deterministic");
+  if (/^(?:no+|nope|nah|not|na|nathi|nahi|nahin|absent)$/.test(text) ||
       (allowEmbeddedNegative && /(?:^|\s)(?:not|nathi|nahi|nahin)(?:\s|$)/.test(text))) return result(true, false, 0.98, "deterministic");
   return result(false);
 }
 
 function contextualProgression(rawAnswer) {
   const text = normalizeClinicalText(rawAnswer);
+  if (/\b(?:not|no|never|isnt|isn't|wasnt|wasn't|but|however)\b/i.test(text)) return result(false);
   if (/\b(?:better|improving)\b/.test(text)) return result(true, "improving", 0.95, "deterministic");
   if (/\b(?:worse|worsening)\b/.test(text)) return result(true, "worsening", 0.95, "deterministic");
   if (/\b(?:same|unchanged)\b/.test(text)) return result(true, "unchanged", 0.95, "deterministic");
@@ -154,7 +173,7 @@ function validateProviderValue(value, questionType) {
 export function validateNormalizedContextualValue(questionType, value) {
   if ((questionType === "duration" || questionType === "onset") && typeof value === "string") {
     const canonical = value.trim();
-    if (/^(?:\d+(?:-\d+)?\s+(?:minutes?|hours?|days?|weeks?|months?|years?)|since (?:yesterday|today|last night|this morning))$/i.test(canonical)) {
+    if (/^(?:\d+(?:-\d+)?\s+(?:minutes?|hours?|days?|weeks?|months?|years?)|a few (?:minutes|hours|days|weeks|months|years)|about 1 (?:minute|hour|day|week|month|year)|since (?:yesterday|today|last night|this morning))$/i.test(canonical)) {
       return { valid: true, value: canonical };
     }
   }
@@ -178,7 +197,7 @@ export function validateContextualProviderResult(value, context) {
 function obviousDeterministicFastPath(context) {
   const text = clean(context.rawAnswer);
   if (/^\s*\d+(?:\s*(?:-|\s|\p{L}+\s+)\s*\d+)?(?:\s+\p{L}+){0,2}\s*$/u.test(text)) return interpretContextualAnswer(context);
-  if (/^(?:yes|no|ha|haan|na|nathi|nahi|nahin)$/i.test(text)) return interpretContextualAnswer(context);
+  if (/^(?:yes+|yeah+|yep+|yup+|no+|nope|nah|ha|haan|na|nathi|nahi|nahin)$/i.test(text)) return interpretContextualAnswer(context);
   return result(false);
 }
 

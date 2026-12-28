@@ -2,6 +2,15 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { buildContextualClassificationPrompt, interpretContextualAnswer, interpretContextualAnswerWithProvider, summarizeContextualInterpretations, validateContextualProviderResult } from "./contextualAnswerInterpreter.js";
 
+test("negated or contrasting answers are not guessed when the provider is unavailable", async () => {
+  for (const [questionType, rawAnswer] of [["severity", "not severe"], ["severity", "mild but now severe"], ["progression", "not better"]]) {
+    const answer = await interpretContextualAnswerWithProvider(
+      { questionKey: `symptom:fever:${questionType}`, questionType, rawAnswer },
+      async () => { throw new Error("unavailable"); }, { providerFirst: true });
+    assert.equal(answer.recognized, false, rawAnswer);
+  }
+});
+
 test("severity prompt defines a language-independent three-level intensity rubric", () => {
   const prompt = buildContextualClassificationPrompt({ questionType: "severity", symptomId: "fever",
     patientLanguage: "Gujarati", rawAnswer: "synthetic answer" });

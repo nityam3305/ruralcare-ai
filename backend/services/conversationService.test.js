@@ -14,6 +14,66 @@ import {
 } from "../config/constants.js";
 import { validateInterpreterOutput } from "./conversationalInterpreter.js";
 
+test("approximate duration and informal affirmation progress to urgent review", async () => {
+  let conversation = [{ role: "assistant", content: "How long have you had the headache?", questionKey: "symptom:headache:duration" }];
+  const first = await createConversationFallback({ patient: { language: "English" }, language: "English",
+    patientMessage: "i dont quite remember but its been like that for a few days", conversation,
+    existingSymptoms: [{ id: "headache", present: true, duration: null, severity: "severe", attributes: {} }] });
+  assert.equal(first.symptoms[0].duration, "a few days");
+  assert.equal(first.questionKey, "symptom:headache:suddenOnset");
+  conversation = [...conversation, { role: "patient", content: "a few days" },
+    { role: "assistant", content: first.assistantMessage, questionKey: first.questionKey }];
+  const second = await createConversationFallback({ patient: { language: "English" }, language: "English",
+    patientMessage: "yeah", conversation, existingSymptoms: first.symptoms });
+  assert.equal(second.symptoms[0].attributes.suddenOnset, true);
+  assert.equal(second.redFlags.highestLevel, "critical");
+  assert.equal(second.questionKey, null);
+  assert.match(second.assistantMessageEnglish, /nurse/i);
+});
+
+test("denied sudden onset does not trigger the sudden severe headache flag", async () => {
+  const result = await createConversationFallback({ patient: { language: "English" }, language: "English",
+    patientMessage: "no", conversation: [{ role: "assistant", content: "Did the headache begin suddenly?", questionKey: "symptom:headache:suddenOnset" }],
+    existingSymptoms: [{ id: "headache", present: true, duration: "a few days", severity: "severe", attributes: {} }] });
+  assert.equal(result.symptoms[0].attributes.suddenOnset, false);
+  assert.equal(result.redFlags.flags.some((flag) => flag.code === "sudden-severe-headache"), false);
+});
+
+test("a patient asking why receives a clear explanation and the current question", async () => {
+  const result = await createConversationFallback({
+    patient: { language: "English" }, language: "English", patientMessage: "Why are you asking?",
+    existingSymptoms: [{ id: "headache", present: true, duration: null, severity: null, attributes: {} }],
+    conversation: [{ role: "assistant", content: "How long have you had the headache?", questionKey: "symptom:headache:duration" }],
+  });
+  assert.match(result.assistantMessage, /helps the nurse understand your symptoms/i);
+  assert.match(result.assistantMessage, /how long/i);
+  assert.equal(result.questionKey, "symptom:headache:duration");
+  assert.equal(result.symptoms.find((symptom) => symptom.id === "headache")?.duration, null);
+});
+
+test("an unrecognized follow-up answer can still reach full symptom interpretation", async () => {
+  const calls = [];
+  const result = await generateConversationTurn({
+    patient: { language: "English" }, language: "English", patientMessage: "Food keeps coming back up",
+    existingSymptoms: [{ id: "headache", present: true, duration: "2 days", severity: null, attributes: {} }],
+    conversation: [{ role: "assistant", content: "How severe is your headache?", questionKey: "symptom:headache:severity" }],
+  }, {
+    translationCall: async () => ({ success: false }),
+    providerGenerator: async ({ prompt }) => {
+      calls.push(prompt);
+      if (calls.length === 1) return { text: JSON.stringify({ recognized: false, value: null, confidence: 0 }) };
+      return { provider: "mock", model: "mock", text: JSON.stringify({
+        detectedLanguage: "English", patientReplyEnglish: "Food keeps coming back up",
+        symptoms: [{ id: "vomiting", present: true, duration: null, severity: null, confidence: 0.9, attributes: {} }],
+        answeredInformation: [], conversationComplete: false, confidence: 0.9,
+      }) };
+    },
+  });
+  assert.equal(calls.length, 2);
+  assert.equal(result.symptoms.find((symptom) => symptom.id === "vomiting")?.present, true);
+  assert.equal(result.symptoms.find((symptom) => symptom.id === "headache")?.severity, null);
+});
+
 test("development interpreter integration defaults to disabled", () => {
   assert.equal(CONVERSATIONAL_INTERPRETER_DEVELOPMENT_CONFIG.enabled, false);
   assert.equal(CONVERSATIONAL_INTERPRETER_OFFLINE_CONFIG.enabled, false);
@@ -434,7 +494,7 @@ test("free-form severity reaches provider-first interpretation after bounded dur
     return { provider: "mock-groq", model: "semantic-test",
       text: JSON.stringify({ recognized: false, value: null, confidence: 0 }) };
   });
-  assert.equal(vagueProviderCalls, 1);
+  assert.equal(vagueProviderCalls, 2);
   assert.equal(state.result.questionKey, "symptom:headache:duration");
 
   state = await productionTranscriptTurn(state, "2 months");
@@ -1313,3 +1373,4 @@ test("online and offline valid v3 interpretations produce equivalent determinist
   assert.equal(offline.assistantMessage, online.assistantMessage);
   assert.match(offline.assistantMessage, /તાવ/);
 });
+

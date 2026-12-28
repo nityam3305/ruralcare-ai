@@ -16,7 +16,7 @@ const QUESTION_CUES = new Set([
 
 const BOOLEAN_FIELDS = new Set([
   "blood", "walkingDifficulty", "atRest", "radiation", "suddenOnset", "fainting",
-  "additionalSymptoms",
+  "additionalSymptoms", "currentStatus",
 ]);
 
 function clean(value) {
@@ -117,10 +117,10 @@ function validateDuration(value) {
 
 function validateSeverity(value) {
   const normalized = normalizeClinicalText(String(value));
-  for (const severity of ["mild", "moderate", "severe"]) {
-    if (normalizedWords(normalized).includes(severity)) return severity;
-  }
-  return null;
+  const words = normalizedWords(normalized);
+  const matches = ["mild", "moderate", "severe"].filter((severity) => words.includes(severity));
+  if (matches.length !== 1 || /\b(?:not|no|never|isnt|isn't|wasnt|wasn't|neither|but|however|than)\b/i.test(normalized)) return null;
+  return matches[0];
 }
 
 function validateBoolean(value) {
@@ -134,6 +134,9 @@ function validateBoolean(value) {
 function validateFrequency(value) {
   // Numeric answers remain authoritative and use the existing generic number normalization.
   const normalized = normalizedNumberText(value);
+  if (/\b(?:minutes?|hours?|days?|weeks?|months?|years?)\b/i.test(normalized) &&
+      !/\b(?:per|a|each|every)\s+day\b/i.test(normalized)) return null;
+  if (/\b(?:not|no|never)\s+(?:once|twice|\d+)\b/i.test(normalized)) return null;
   if (/^\d+$/.test(normalized)) return Number(normalized);
   const match = normalized.match(/(?:^|\s)(\d+)\s*(?:વાર|વખત|times?|episodes?)(?:\s|$)/i);
   if (match) return Number(match[1]);

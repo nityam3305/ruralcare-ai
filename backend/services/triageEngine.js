@@ -203,6 +203,21 @@ function createSymptomEvidence(
 }
 
 const TRIAGE_RULES = [
+  {
+    id: "CRITICAL_SUDDEN_SEVERE_HEADACHE",
+    title: "Sudden severe headache",
+    priority: PRIORITIES.CRITICAL,
+    clinicalCategory: CLINICAL_CATEGORIES.GENERAL_DANGER_SIGNS,
+    legacyCategory: "symptoms",
+    check: ({ suddenSevereHeadache }) => suddenSevereHeadache,
+    buildResult: () => ({
+      observedValue: "Severe headache with sudden onset", unit: null,
+      operator: "reported", threshold: "severe and sudden onset",
+      reason: "A severe headache with sudden onset was reported.",
+      evidence: createSymptomEvidence(["severe headache", "sudden onset"]),
+      recommendedAction: "Obtain immediate assessment by a qualified healthcare professional.",
+    }),
+  },
   /*
     ==================================================
     BREATHING
@@ -1043,6 +1058,11 @@ export function calculateTriage(
     );
 
   const context = {
+    suddenSevereHeadache: Array.isArray(symptoms) && symptoms.some((symptom) =>
+      symptom && typeof symptom === "object" && symptom.present !== false && symptom.confirmed !== false &&
+      !["rejected", "removed"].includes(normalizeText(symptom.verificationStatus)) &&
+      (normalizeText(symptom.id) === "headache" || normalizeText(symptom.name) === "headache") &&
+      normalizeText(symptom.severity) === "severe" && symptom.attributes?.suddenOnset === true),
     oxygen: parseClinicalNumber(
       vitals.oxygen
     ),

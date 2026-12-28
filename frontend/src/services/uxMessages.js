@@ -44,6 +44,12 @@ export function formatClinicalValue(key, value) {
     bloodPressureDiastolic: " mmHg",
   };
   if (typeof value === "object") {
+    if (key === "duration" || key === "frequency") {
+      const unit = value.unit === "times_per_day" ? "times per day" : String(value.unit || "");
+      if (value.type === "range" && Number.isFinite(value.min) && Number.isFinite(value.max)) return `${value.min}–${value.max}${unit ? ` ${unit}` : ""}`;
+      if (["exact", "approximate"].includes(value.type) && Number.isFinite(value.value)) return `${value.type === "approximate" ? "About " : ""}${value.value}${unit ? ` ${unit}` : ""}`;
+      if (["relative", "vague"].includes(value.type) && typeof value.value === "string") return value.value;
+    }
     if (value.kind === "qualitative" && value.value) return String(value.value);
     return Object.entries(value)
       .map(([field, fieldValue]) => `${formatClinicalFieldName(field)}: ${formatClinicalValue(field, fieldValue)}`)

@@ -11,6 +11,17 @@ const emptyVitals = {
   respiratoryRate: "",
 };
 
+test("sudden severe headache produces a matching emergency warning on the client and server", () => {
+  const symptom = { id: "headache", name: "Headache", present: true, severity: "severe", attributes: { suddenOnset: true } };
+  const id = "CRITICAL_SUDDEN_SEVERE_HEADACHE";
+  assert.equal(calculateCriticalWarnings({}, [symptom]).some((warning) => warning.id === id), true);
+  assert.equal(evaluateImmediateCriticalSafety({ symptoms: [symptom] }).rules.some((rule) => rule.id === id), true);
+  for (const changed of [{ ...symptom, present: false }, { ...symptom, severity: "mild" }, { ...symptom, attributes: { suddenOnset: false } }]) {
+    assert.equal(calculateCriticalWarnings({}, [changed]).some((warning) => warning.id === id), false);
+    assert.equal(evaluateImmediateCriticalSafety({ symptoms: [changed] }).rules.some((rule) => rule.id === id), false);
+  }
+});
+
 test("no breathing symptom does not throw or produce a breathing warning", () => {
   assert.doesNotThrow(() => calculateWarnings(emptyVitals, []));
   assert.equal(

@@ -1,4 +1,5 @@
 import express from "express";
+import { requireAuth, requireRoles } from "../middleware/authorization.js";
 
 import {
   APP_CONFIG,
@@ -115,7 +116,10 @@ function getMemoryUsage() {
   - Backend memory usage
   - Assessment statistics
 */
-router.get("/", async (req, res) => {
+// Public liveness probes must not disclose infrastructure or patient statistics.
+router.get("/", (req, res) => res.status(200).json({ success: true, status: "healthy" }));
+
+router.get("/details", requireAuth, requireRoles("hospital-admin"), async (req, res) => {
   const totalTimer =
     createTimer();
 
@@ -212,7 +216,7 @@ router.get("/", async (req, res) => {
 
   try {
     assessmentStatistics =
-      await getAssessmentStatistics();
+      await getAssessmentStatistics({ hospitalId: req.auth.hospitalId });
   } catch (error) {
     backendStatus =
       "degraded";

@@ -3,6 +3,40 @@ import test from "node:test";
 
 import { analyzeQuestionEcho, validateFieldAnswer } from "./answerValidator.js";
 
+test("a duration or an amount over several days is not guessed as a daily frequency", () => {
+  for (const patientText of ["2 days", "2 times in 3 days", "twice in three days", "not 2 times"]) {
+    assert.equal(validateFieldAnswer({ field: "frequency", patientText }).valid, false, patientText);
+  }
+  assert.deepEqual(validateFieldAnswer({ field: "frequency", patientText: "2 times per day" }),
+    { valid: true, value: 2 });
+});
+
+test("uncertainty about a symptom is not interpreted as denial", () => {
+  for (const patientText of ["not sure", "I am not sure if it is still present", "maybe not"]) {
+    assert.equal(validateFieldAnswer({ field: "currentStatus", patientText }).valid, false, patientText);
+  }
+});
+
+test("ordinary conversational answers preserve approximate time and acknowledge yes", () => {
+  for (const patientText of ["i dont quite remember but its been like that for a few days", "a few days"]) {
+    assert.deepEqual(validateFieldAnswer({ field: "duration", patientText }), { valid: true, value: "a few days" });
+  }
+  assert.deepEqual(validateFieldAnswer({ field: "duration", patientText: "a week probably" }),
+    { valid: true, value: "about 1 week" });
+  for (const patientText of ["yeah", "yeahhh", "yep"]) {
+    assert.deepEqual(validateFieldAnswer({ field: "suddenOnset", patientText }), { valid: true, value: true });
+  }
+  assert.equal(validateFieldAnswer({ field: "suddenOnset", patientText: "yeah, maybe not" }).valid, false);
+});
+
+test("negated or contrasting severity is not recorded as a definite severity", () => {
+  for (const patientText of ["not severe", "no severe pain", "mild but now severe"]) {
+    assert.equal(validateFieldAnswer({ field: "severity", patientText }).valid, false, patientText);
+  }
+  assert.deepEqual(validateFieldAnswer({ field: "severity", patientText: "the pain is severe" }),
+    { valid: true, value: "severe" });
+});
+
 test("Romanized Gujarati approximate duration ranges resolve on the first answer", () => {
   for (const patientText of ["2-3 divas", "2 3 divas", "be tran divas", "be tran divas thi"]) {
     assert.deepEqual(validateFieldAnswer({ field: "duration", patientText }), { valid: true, value: "2-3 days" }, patientText);

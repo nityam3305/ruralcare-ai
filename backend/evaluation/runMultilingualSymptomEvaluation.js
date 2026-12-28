@@ -23,7 +23,8 @@ async function liveRunner(fixture) {
   const unresolved = fixture.context?.unresolvedQuestion;
   if (unresolved && !conversation.some((message) => message.questionKey === unresolved.questionKey)) conversation.push({ role: "assistant", content: unresolved.questionKey, questionKey: unresolved.questionKey });
   const result = await generateConversationTurn({ patient: { language: fixture.language }, vitals: {}, conversation, existingSymptoms: fixture.priorFindings || [], patientMessage: fixture.utterance, language: fixture.language });
-  if (result.metadata?.provider === "deterministic" || result.metadata?.fallbackUsed === true) {
+  if (result.metadata?.source === "deterministic-fallback" ||
+      result.metadata?.provider === "deterministic" || result.metadata?.fallbackUsed === true) {
     return { findings: [], answer: null, clarification: false, contradiction: false, uncertainty: false, schemaValid: false, providerFailed: true };
   }
   return liveResult(result);

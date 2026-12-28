@@ -7,6 +7,16 @@ import {
 } from "./symptomExtractor.js";
 import { normalizeClinicalText } from "../utils/textNormalizer.js";
 
+test("past breathing difficulty denied now remains denied in the evidence", () => {
+  for (const patientMessage of ["सांस लेने में तकलीफ थी अब नहीं है", "saans leva ma taklif hati kale pan atyare nathi"]) {
+    const symptom = extractSymptoms({ patientMessage }).extractedSymptoms.find((item) => item.id === "breathingDifficulty");
+    assert.equal(symptom?.present, false, patientMessage);
+    assert.equal(symptom?.temporalStatus, "historical", patientMessage);
+    assert.equal(symptom?.evidence?.assertion, "denied", patientMessage);
+    assert.equal(symptom?.assertionHistory.at(-1)?.assertion, "denied", patientMessage);
+  }
+});
+
 const CASES = [
   {
     name: "formal Gujarati",

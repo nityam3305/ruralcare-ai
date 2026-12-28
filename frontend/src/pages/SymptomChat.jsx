@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
+import { formatClinicalValue } from "../services/uxMessages.js";
 import {
   AlertTriangle,
   ArrowLeft,
@@ -102,7 +103,7 @@ function SymptomCard({ symptom }) {
       <div className="mt-3 flex flex-wrap gap-2">
         {symptom?.duration && (
           <span className="rounded-full bg-slate-100 px-3 py-1 text-xs text-slate-700">
-            Duration: {symptom.duration}
+            Duration: {formatClinicalValue("duration", symptom.duration)}
           </span>
         )}
 
@@ -126,11 +127,7 @@ function SymptomCard({ symptom }) {
               className="rounded-full bg-slate-100 px-3 py-1 text-xs text-slate-700"
             >
               {formatLabel(key)}:{" "}
-              {typeof value === "boolean"
-                ? value
-                  ? "Yes"
-                  : "No"
-                : String(value)}
+              {formatClinicalValue(key, value)}
             </span>
           ))}
       </div>

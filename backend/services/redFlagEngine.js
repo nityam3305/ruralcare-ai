@@ -487,6 +487,20 @@ export function evaluateRedFlags({
 
   const flags = [];
 
+  // NHS headache guidance treats a sudden, extremely painful headache as an
+  // emergency. Escalate conservatively when the structured history records both.
+  const headache = findSymptom(presentSymptoms, "headache");
+  if (headache && normalizeSeverity(headache.severity) === "severe" &&
+      getAttributes(headache).suddenOnset === true) {
+    addFlag(flags, createFlag({
+      code: "sudden-severe-headache",
+      level: "critical",
+      title: "Sudden severe headache",
+      reason: "The patient reported a severe headache with sudden onset. Immediate clinical review is required.",
+      symptomId: "headache",
+    }));
+  }
+
   evaluateOxygen(
     safeVitals,
     flags

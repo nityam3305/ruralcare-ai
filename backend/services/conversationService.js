@@ -932,6 +932,16 @@ function createAssistantMessage({
     return COMPLETION_MESSAGE;
 }
 
+// Address a question about the interview itself before repeating the clinical
+// question. This fixed explanation does not offer a diagnosis or treatment.
+function explainInterviewQuestion(patientText, question, language) {
+    if (!question || !/\bwhy\s+(?:do|are|did)\s+you\s+ask(?:ing)?\b/i.test(cleanString(patientText))) return question;
+    const explanation = cleanString(language).toLowerCase() === "gujarati"
+        ? "આ માહિતી નર્સને તમારી તકલીફ સમજવામાં મદદ કરે છે."
+        : "This helps the nurse understand your symptoms.";
+    return `${explanation} ${question}`;
+}
+
 function buildTranslationPrompt({
     englishMessage,
     targetLanguage,
@@ -1275,6 +1285,7 @@ export async function generateConversationTurn({
         });
     }
     const activeTarget = getPreviousQuestionTarget(normalizedConversation);
+    let priorContextualDiagnostics = null;
     if (activeTarget?.field) {
         const activeQuestion = [...normalizedConversation].reverse().find(
             ({ role, questionKey }) => role === "assistant" && questionKey === activeTarget.questionKey
@@ -1333,6 +1344,7 @@ export async function generateConversationTurn({
         contextualDiagnostics.interpretationSource = contextual.recognized
             ? contextual.interpretationType
             : contextualDiagnostics.providerAttempted ? "fallback" : "unknown";
+        priorContextualDiagnostics = contextualDiagnostics;
         if (contextual.recognized) {
             if (activeTarget.questionKey !== "general:additionalSymptoms" || contextual.value === false) {
                 return createConversationFallback({
@@ -1343,13 +1355,10 @@ export async function generateConversationTurn({
                 });
             }
         }
-        if (activeTarget.questionKey !== "general:additionalSymptoms") {
-            return createConversationFallback({
-                patient: safePatient, vitals: safeVitals, conversation: normalizedConversation,
-                existingSymptoms: normalizedSymptoms, patientMessage: cleanPatientMessage,
-                language: selectedLanguage, contextualDiagnostics,
-            });
-        }
+        // An unrecognized answer may contain a new symptom or a correction.
+        // Give the full conversation interpreter a chance to extract it instead
+        // of immediately discarding the provider and falling back to keywords.
+        // The normal validation and deterministic safety checks still apply.
     }
     const prompt =
         buildConversationPrompt({
@@ -1372,6 +1381,7 @@ export async function generateConversationTurn({
         "";
     let modelName =
         "";
+    let validatedResponse;
     try {
         const providerResult =
             await providerGenerator({
@@ -1393,6 +1403,7 @@ export async function generateConversationTurn({
             providerResult.provider;
         modelName =
             providerResult.model;
+        validatedResponse = validateConversationResponse(parseModelResponse(rawModelResponse));
     } catch (providerError) {
             console.warn(
                 "Conversation AI providers failed. Using deterministic fallback:",
@@ -1412,6 +1423,7 @@ export async function generateConversationTurn({
                         cleanPatientMessage,
                     language:
                         selectedLanguage,
+                    contextualDiagnostics: priorContextualDiagnostics,
                 });
             return {
                 ...fallback,
@@ -1427,14 +1439,6 @@ export async function generateConversationTurn({
                 },
             };
     }
-    const parsedModelResponse =
-        parseModelResponse(
-            rawModelResponse
-        );
-    const validatedResponse =
-        validateConversationResponse(
-            parsedModelResponse
-        );
     const modelSymptoms =
         validatedResponse.symptoms.map((symptom) =>
             applyEvidenceState(
@@ -1601,6 +1605,11 @@ export async function generateConversationTurn({
         assistantMessage = clarificationMessage(
             assistantMessage, "English", retainedQuestion.field
         );
+    }
+
+    if (!redFlagResult.interruptConversation && !conversationComplete && nextQuestion) {
+        finalAssistantMessage = explainInterviewQuestion(cleanPatientMessage, finalAssistantMessage, preferredLanguage);
+        assistantMessage = explainInterviewQuestion(cleanPatientMessage, assistantMessage, "English");
     }
 
     return {
@@ -2436,6 +2445,11 @@ export async function createConversationFallback({
         assistantMessage = clarificationMessage(
             assistantMessage, "English", retainedQuestion?.field
         );
+    }
+
+    if (!redFlagResult.interruptConversation && !conversationComplete && nextQuestion) {
+        finalAssistantMessage = explainInterviewQuestion(patientMessage, finalAssistantMessage, selectedLanguage);
+        assistantMessage = explainInterviewQuestion(patientMessage, assistantMessage, "English");
     }
 
     return {

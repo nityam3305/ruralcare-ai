@@ -28,6 +28,10 @@ export function calculateCriticalWarnings(vitals = {}, symptoms = []) {
   const respiratoryRate = Number(vitals.respiratoryRate);
   const systolic = Number(vitals.systolic);
   const symptomText = presentSymptomText(symptoms);
+  const suddenSevereHeadache = (symptoms || []).some((symptom) => symptom && symptom.present !== false &&
+    symptom.confirmed !== false && !["rejected", "removed"].includes(String(symptom.verificationStatus || "").toLowerCase()) &&
+    (String(symptom.id || "").toLowerCase() === "headache" || String(symptom.name || "").toLowerCase() === "headache") &&
+    String(symptom.severity || "").toLowerCase() === "severe" && symptom.attributes?.suddenOnset === true);
   const breathing = symptomText.some((text) =>
     text.includes("breathing_difficulty") || text.includes("breathing difficulty") ||
     text.includes("difficulty breathing") || text.includes("shortness of breath") || text.includes("breathlessness")
@@ -46,6 +50,7 @@ export function calculateCriticalWarnings(vitals = {}, symptoms = []) {
     symptomText.some((text) => text.includes(keyword))
   );
   if (matched.length) results.push(warning("CRITICAL_RED_FLAG_SYMPTOM", "Critical warning symptom", matched.join(", "), "", "contains", "configured critical symptom list"));
+  if (suddenSevereHeadache) results.push(warning("CRITICAL_SUDDEN_SEVERE_HEADACHE", "Sudden severe headache", "Severe headache with sudden onset", "", "reported", "severe and sudden onset"));
   return results;
 }
 

@@ -144,6 +144,8 @@ app.use(
 
 app.use(
   "/api/ollama",
+  requireAuth,
+  requireRoles("hospital-admin"),
   ollamaRouter
 );
 

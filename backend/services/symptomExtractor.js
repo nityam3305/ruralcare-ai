@@ -606,6 +606,14 @@ export function extractSymptoms({
   const extractedById =
     new Map();
 
+  function markHistoricalDenial(symptom) {
+    return applyEvidenceState({ ...symptom, temporalStatus: "historical" }, createEvidence({
+      symptomId: symptom.id, present: false, origin: "patient", extractionMethod: "deterministic",
+      originalText: patientMessage, normalizedText: normalizedMessage, messageId, timestamp,
+      confidence: symptom.confidence,
+    }));
+  }
+
   let previousClauseIds = [];
   for (const clause of splitClinicalClauses(patientMessage)) {
     const clauseIds = [];
@@ -627,17 +635,13 @@ export function extractSymptoms({
         messageId,
         timestamp,
       });
-      if (/(?:\b(?:had|was|hati|tha|thi|pehle|morning)\b|હતું|હતી|था|थी).*\bnow\b.*\bnot\b/iu.test(clause)) {
-        created.present = false;
-        created.temporalStatus = "historical";
-        if (created.evidence) created.evidence = { ...created.evidence, present: false };
-      }
-      extractedById.set(catalogEntry.id, created);
+      const deniedNow = /(?:\b(?:had|was|hati|tha|thi|pehle|morning)\b|હતું|હતી|था|थी).*(?:\bnow\b|अब).*\bnot\b/iu.test(clause);
+      extractedById.set(catalogEntry.id, deniedNow ? markHistoricalDenial(created) : created);
     }
-    if (clauseIds.length === 0 && /\bnow\b/i.test(clause) && containsPhrase(clause, "not")) {
+    if (clauseIds.length === 0 && /(?:\bnow\b|अब)/iu.test(clause) && containsPhrase(clause, "not")) {
       for (const symptomId of previousClauseIds) {
         const existing = extractedById.get(symptomId);
-        if (existing) extractedById.set(symptomId, { ...existing, present: false, temporalStatus: "historical", evidence: { ...existing.evidence, present: false } });
+        if (existing) extractedById.set(symptomId, markHistoricalDenial(existing));
       }
     }
     if (clauseIds.length === 0 && /\b(?:now|have)\b/i.test(clause) && !containsPhrase(clause, "not") && /\b(?:start|thay|thai|che|chhe|hai)\b/i.test(clause)) {

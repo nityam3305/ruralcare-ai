@@ -2,6 +2,7 @@ import express from "express";
 
 import {
   createConversationFallback,
+  createImmediateCriticalInterruption,
   generateDevelopmentInterpreterTurn,
   generateConversationTurn,
 } from "../services/conversationService.js";
@@ -298,7 +299,7 @@ router.post(
         CONVERSATIONAL_INTERPRETER_DEVELOPMENT_CONFIG.enabled;
 
       const injectedTurnGenerator = req.app?.locals?.conversationTurnGenerator;
-      const result = injectedTurnGenerator
+      let result = injectedTurnGenerator
         ? await injectedTurnGenerator(input, {
             offlineInterpreterEnabled,
             developmentInterpreterEnabled,
@@ -314,6 +315,15 @@ router.post(
             provider: CONVERSATIONAL_INTERPRETER_DEVELOPMENT_CONFIG.provider,
           })
         : await generateConversationTurn(input);
+
+      // A follow-up answer can complete a critical combination on this turn.
+      // Re-run the same deterministic triage used by the emergency handoff.
+      if (!result.safetyInterrupted) {
+        const interruption = createImmediateCriticalInterruption({
+          ...input, existingSymptoms: result.symptoms,
+        });
+        if (interruption) result = interruption;
+      }
 
       if (!result.safetyInterrupted && !result.redFlags?.interruptConversation &&
           result.assistantMessageEnglish && selectedLanguage.toLowerCase() !== "english") {

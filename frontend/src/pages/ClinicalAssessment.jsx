@@ -1,4 +1,5 @@
 import { sendConversationTurn } from "../services/conversationApi";
+import { formatClinicalValue } from "../services/uxMessages.js";
 import { calculateCriticalWarnings, calculateWarnings } from "../services/assessmentWarnings";
 import { canApplyConversationResponse, canResumeRoutineQuestions } from "../services/clinicalInterruptionState";
 import { createEmergencyHandoffPayload, createRequiredHandoff, initiateEmergencyHandoff } from "../services/emergencyHandoff";
@@ -172,7 +173,8 @@ export default function ClinicalAssessment() {
     const previousDraft =
         useMemo(
             () =>
-                location.state?.draftId ? location.state : readSessionJson("currentAssessmentDraft"),
+                location.state?.draftId || location.state?.vitals
+                    ? location.state : readSessionJson("currentAssessmentDraft"),
             [location.state]
         );
     const draftId = useMemo(() => previousDraft?.draftId || createDraftId(), [previousDraft?.draftId]);
@@ -1116,7 +1118,7 @@ export default function ClinicalAssessment() {
                                 {pendingComplaintFindings(initialComplaintContext).map((finding) => (
                                     <div key={finding.id} className="rounded-xl border border-blue-200 bg-white p-3 text-sm">
                                         <p className="font-semibold">{finding.name || finding.id}</p>
-                                        <p className="text-xs text-slate-500">Needs nurse verification{finding.duration ? ` · ${finding.duration}` : " · duration unspecified"}</p>
+                                        <p className="text-xs text-slate-500">Needs nurse verification{finding.duration ? ` · ${formatClinicalValue("duration", finding.duration)}` : " · duration unspecified"}</p>
                                         <div className="mt-2 flex gap-2">
                                             <button type="button" onClick={() => confirmInitialFinding(finding.id)} className="rounded-lg bg-blue-700 px-3 py-1.5 font-semibold text-white">Confirm</button>
                                             <button type="button" onClick={() => rejectInitialFinding(finding.id)} className="rounded-lg border border-slate-300 px-3 py-1.5 font-semibold">Reject</button>
@@ -1626,7 +1628,7 @@ export default function ClinicalAssessment() {
 
                                                     {(symptom.duration || symptom.severity) && (
                                                         <p className="mt-1 text-xs text-slate-500">
-                                                            {[symptom.duration, symptom.severity]
+                                                            {[symptom.duration && formatClinicalValue("duration", symptom.duration), symptom.severity]
                                                                 .filter(Boolean)
                                                                 .join(" · ")}
                                                         </p>
